@@ -278,3 +278,86 @@ node scripts/measure-scale.mjs    # 三视口实测占屏比 + 截图，输出�
 2. 图鉴只在起始界面出现，尚未进入关卡内或结算界面。
 3. 可访问性只做到焦点可见与按压反馈，尚未做屏幕阅读器播报（`#live` 区域已存在但未接入战况）。
 ```
+
+---
+
+# Phase 3 第 4 步：骨骼士兵替换占位几何
+
+## 1. 为什么自建而不是下载
+
+| 方案 | 结论 |
+|---|---|
+| Mixamo | 授权不可证实，红线排除 |
+| KayKit / Quaternius CC0 包 | 风格与五种僵尸不统一，且肩宽需收到 0.28 m，必须二次改模 |
+| 自建 Blender 脚本 | 完全可控，产物可复现 |
+
+尺寸契约来自 docs/CAMERA_AND_SCALE_SPEC.md：脚在 y=0、头盔顶 2.5 m、任何部位宽度不超过 0.30 m。楔形最密间距 0.219 m，所以肩宽收到 0.28 m（SHOULDER_HALF=0.14）。
+
+## 2. tools/blender-soldier.py
+
+- 200 三角形、132 顶点、单 primitive、单材质
+- 13 骨骼：root / hips / spine / chest / head / 双臂各 2 / 双腿各 2
+- 刚性单骨绑定（每顶点权重 1），避免软权重在小尺寸下抖动
+- 顶点色代替贴图：CLOTH 0x63B6FF / HELMET 0xA8DCFF / GEAR 0x2A2A35 / SKIN 0xD9B38C（sRGB 转 linear 写入 FLOAT_COLOR）
+- 6 个 clip（30 fps）：idle 1.00s / walk 0.80s / run 0.60s / shoot 0.60s / hurt 0.40s / death 0.80s（落地定格）
+- 导出参数：export_apply=False（保 skin）、export_yup=True、export_vertex_color=ACTIVE、export_animation_mode=ACTIONS、Draco level 6 / 位置量化 14 / 法线量化 10
+
+首版 GLB 出现 materials:0 / images:0，three 会渲染成白模。改用 COLOR_0 顶点色后仍保持单 primitive、单 draw call，问题消除。
+
+## 3. src/entities/SoldierView.ts
+
+| 决策 | 原因 |
+|---|---|
+| SkeletonUtils.clone | Object3D.clone 会共享第一具骨架，64 人会变成同一具身体 |
+| 每实例独立 AnimationMixer | 每人需要自己的相位 |
+| crossFadeTo 0.15s | 走 / 射 / idle 之间过渡不闪 |
+| 死亡用 fadeIn + LoopOnce + clampWhenFinished | crossFade 会把死亡姿态混回去 |
+| 前 24 人 60 Hz、其余 30 Hz | 正交近景下玩家注视前排，按槽位而非距离分档 |
+| frustumCulled = false | 蒙皮网格包围球是绑定姿态，死亡动画会跑出包围球被误剔除 |
+| 池预分配 maxRendered | 运行时零分配 |
+
+位置不由 SoldierView 自己算：它读 SquadView.slots 与 squad.centreM，两套渲染共用同一份阵型数据，不会漂移。答题与暂停时 animateDt 置 0，混合器随模拟一起冻结。
+
+## 4. 两个真实问题
+
+1. GLTFLoader 会对节点名调用 sanitizeNodeName，把 Blender 的 thigh.L 变成 thighL。原正则匹配不到，调试探针拿到空数组。改为按词干匹配并在注释里写清原因。
+2. swiftshader 软件渲染下，64 人时一帧可能超过 300 ms。第一次用固定 250 ms 间隔采样，误判为动画冻结。改用 expect.poll 轮询后确认骨骼四元数确实逐帧变化。
+
+## 5. 用户决定：绘制上限 84 → 64
+
+用户要求屏幕上人数不超过 64。改动与影响：
+
+| 项 | 变更 |
+|---|---|
+| CONFIG.army.maxRendered | 84 → 64 |
+| 64 人阵型行数 | [3, 6, 9, 12, 15, 19] |
+| 最宽排行 | 216 px（路面 274 px），首次不再溢出 |
+| maxVolley | 仍为 64（数值相同，语义独立） |
+
+旧版 84 人溢出测试保留为规则层输入用例，新增 64 人断言：宽度落在路面内、居中不偏移、贴边整体内收。
+
+## 6. 实测（本机 swiftshader，FPS 无效）
+
+| 场景 | draw calls | triangles | rig.count | 士兵屏占比 |
+|---|---:|---:|---:|---:|
+| 5 人 | 40 | 25,448 | 5 | 17.909% |
+| 64 人（上限） | 100 | 37,268 | 64 | 17.909% |
+| 回到 5 人 | 41 | 25,468 | 5 | 17.909% |
+
+骨骼接管后屏占比与程序化占位完全一致（124.17 CSS px / 693.33 px 视口），说明绑定姿态高度确实落在 2.5 m 契约上。64 人 draw calls 100，距 120 预算仍有 20 的余量。
+
+## 7. 验证
+
+| 项 | 结果 |
+|---|---|
+| npm run typecheck | 0 error |
+| npx vitest run | 5 文件 / 37 用例 |
+| npm run e2e | 8 条全通过（新增 soldier.spec.ts） |
+| 控制台 | 0 error |
+
+## 8. 仍未完成
+
+1. 五种僵尸仍是程序化几何，需自建 5 变体（runner 前倾 / brute 宽肩 / bucket 头盔 / shooter 枪）与 16 个 clip 缺口。
+2. hurt clip 尚未接战斗系统，目前只在 lost 相位播 death。
+3. 64 人乘独立 mixer 的 CPU 成本需真机验证。
+4. cap 参数 7 处定义 0 处读取，Phase 4 处理。

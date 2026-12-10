@@ -21,10 +21,10 @@ import { FORM, squadCenter, squadSlots, type Slot } from '../game/rules/formatio
  * PLACEHOLDER GEOMETRY. The next step swaps this for the rigged soldier GLB; the plan forbids
  * shipping capsules as the final characters. What is real here: three instanced draw calls, the
  * formation slots from the shared rules module, and the legacy count/spacing semantics
- * (84 rendered, ranks behind the apex, centre clamped by `squadCenter`).
+ * (64 rendered, ranks behind the apex, centre clamped by `squadCenter`).
  *
  * Sizing follows docs/CAMERA_AND_SCALE_SPEC.md: feet at y = 0, helmet top at 2.5 m, and no
- * dimension over 0.30 m wide. The 84-man wedge packs at 0.219 m, so a wider man turns the back
+ * dimension over 0.30 m wide. The 64-man wedge packs at 0.219 m, so a wider man turns the back
  * ranks into one solid blue slab. A separate, lighter helmet block is what keeps the ranks
  * readable until the rigged GLB lands.
  */
@@ -78,7 +78,7 @@ export class SquadView {
   private readonly helmets: InstancedMesh;
   private readonly outline: InstancedMesh;
   private readonly dummy = new Object3D();
-  private slots: Slot[] = [];
+  private slotList: Slot[] = [];
   private renderedArmy = -1;
 
   constructor() {
@@ -132,15 +132,23 @@ export class SquadView {
     return this.bodies.count;
   }
 
+  /**
+   * The formation the men stand on. The rigged view reads this array instead of recomputing it,
+   * so the placeholder and the GLB cannot drift into two different shapes.
+   */
+  get slots(): readonly Slot[] {
+    return this.slotList;
+  }
+
   /** Recompute slots only when the head-count actually changes. */
   private ensureSlots(army: number): void {
     const n = Math.min(army, CONFIG.army.maxRendered);
     if (n === this.renderedArmy) return;
     this.renderedArmy = n;
-    this.slots = n > 0 ? squadSlots(n) : [];
-    this.bodies.count = this.slots.length;
-    this.helmets.count = this.slots.length;
-    this.outline.count = this.slots.length;
+    this.slotList = n > 0 ? squadSlots(n) : [];
+    this.bodies.count = this.slotList.length;
+    this.helmets.count = this.slotList.length;
+    this.outline.count = this.slotList.length;
   }
 
   /**
@@ -149,10 +157,10 @@ export class SquadView {
    */
   update(army: number, squadXM: number, squadZM: number, elapsed: number): void {
     this.ensureSlots(army);
-    if (this.slots.length === 0) return;
+    if (this.slotList.length === 0) return;
     const centre = this.centreM(squadXM);
-    for (let i = 0; i < this.slots.length; i++) {
-      const slot = this.slots[i]!;
+    for (let i = 0; i < this.slotList.length; i++) {
+      const slot = this.slotList[i]!;
       // forward is -z, so ranks behind the apex sit at larger z
       const z = squadZM + (slot.y - FORM.apexY) * PX_TO_M;
       const x = centre + slot.x * PX_TO_M;
@@ -180,8 +188,8 @@ export class SquadView {
 
   /** Legacy rule: the centre of what you see is the centre of the guns. */
   centreM(squadXM: number): number {
-    if (this.slots.length === 0) return squadXM;
-    const centrePx = squadCenter(this.slots, 180 + squadXM / PX_TO_M);
+    if (this.slotList.length === 0) return squadXM;
+    const centrePx = squadCenter(this.slotList, 180 + squadXM / PX_TO_M);
     return (centrePx - 180) * PX_TO_M;
   }
 

@@ -222,7 +222,7 @@ export class Game {
   }
 
   /**
-   * QA hook: force a head-count without playing gates. Used by the perf harness (84-man wedge)
+   * QA hook: force a head-count without playing gates. Used by the perf harness (64-man wedge)
    * and by screenshots; never called from gameplay code.
    */
   debugSetArmy(army: number): void {

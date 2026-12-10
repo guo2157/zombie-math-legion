@@ -48,7 +48,7 @@ export const CONFIG = {
 
   army: {
     /** the wedge stops growing here; the number carries the truth beyond it */
-    maxRendered: 84,
+    maxRendered: 64,
     /** one round per soldier, capped */
     maxVolley: 64,
   },

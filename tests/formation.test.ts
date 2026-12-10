@@ -72,7 +72,22 @@ describe('lane clamping', () => {
     expect(squadCenter(slots, 180)).toBe(180);
   });
 
-  it('documents the shipped overflow at the 84-man cap (legacy parity, not a bug to "fix")', () => {
+  it('fits the 64-man render cap inside the road and still clamps at the kerb', () => {
+    // 64 is CONFIG.army.maxRendered. Ranks are [3,6,9,12,15,19]; the span wants 44 + 64*2.4 = 197.6 px
+    // over 18 gaps (10.98 px), so the 12 px floor wins and the widest rank is 108 px half-wide
+    // against 127 px of usable half-road - the wedge finally fits without overflow.
+    const slots = squadSlots(64);
+    expect(rankSizes(64)).toEqual([3, 6, 9, 12, 15, 19]);
+    const half = squadHalfWidth(slots);
+    expect(half).toBe(108);
+    expect(half * 2).toBeLessThan(ROAD_R - ROAD_L);
+    // A centred input is used verbatim; hugging a kerb slides the wedge inward, never off-road.
+    expect(squadCenter(slots, 180)).toBe(180);
+    const clamped = squadCenter(slots, 0);
+    expect(clamped - half).toBeGreaterThanOrEqual(ROAD_L);
+  });
+
+  it('keeps 84 correct at the rule layer even though it is above the render cap', () => {
     // 24-wide back rank × 12 px minimum gap = 276 px on a 274 px road: the shipped build
     // overflows by ~1 px per side and `squadCenter` then falls back to the raw player x.
     const slots = squadSlots(84);

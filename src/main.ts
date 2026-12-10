@@ -220,6 +220,12 @@ export interface DebugFacade {
     viewHeightM: number;
     aspect: number;
   };
+  /**
+   * Rigged-squad probe. Null while the GLB has not loaded, which is also the signal that the
+   * procedural placeholder is still drawing. `thigh` is the first man's left-thigh quaternion:
+   * it changing between calls is the cheap proof that the mixers run.
+   */
+  rig(): ReturnType<GameView['rig']>;
   ready(): boolean;
 }
 
@@ -264,6 +270,7 @@ const facade: DebugFacade = {
       aspect: rect.height > 0 ? rect.width / rect.height : 0,
     };
   },
+  rig: () => view.rig(),
   ready: () => view.stats().assets.failed === 0,
 };
 

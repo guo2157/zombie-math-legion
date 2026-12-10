@@ -1,10 +1,13 @@
 import type { Game } from './Game';
+import type { Phase } from './GameState';
 import { Renderer } from '../engine/Renderer';
 import { SceneManager } from '../engine/SceneManager';
 import { CameraManager } from '../engine/CameraManager';
 import { Lighting } from '../engine/Lighting';
 import { Environment } from '../engine/Environment';
 import { SquadView } from '../entities/Squad';
+import { SoldierView, type SoldierState } from '../entities/SoldierView';
+import type { GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { ZombieView } from '../entities/ZombieView';
 import type { ZombieKind } from '../entities/ZombieVariants';
 import { AssetManager } from '../core/AssetManager';
@@ -32,6 +35,8 @@ export class GameView {
   readonly assets: AssetManager;
 
   private readonly game: Game;
+  /** Non-null once the rigged GLB is in the graph; until then the placeholder squad draws. */
+  private soldier: SoldierView | null = null;
   private lastFrameMs = 0;
   private squadVisible = true;
   /** set by main.ts so HUD stats refresh when the army changes too */
@@ -80,7 +85,11 @@ export class GameView {
 
     bus.on('phase', (phase) => {
       this.squadVisible = phase !== 'ready';
-      this.squad.setVisible(this.squadVisible);
+      // The placeholder only steps aside for a rig that actually exists, so a failed load
+      // degrades to the capsule squad instead of an empty lane.
+      this.squad.setVisible(this.squadVisible && this.soldier === null);
+      this.soldier?.setVisible(this.squadVisible);
+      this.soldier?.setState(this.stateForPhase(phase));
     });
   }
 
@@ -107,6 +116,13 @@ export class GameView {
   async warmupAssets(): Promise<{ loaded: string[]; failed: string[] }> {
     const urls = ['./models/props/barrel_01.glb', './models/props/crate_01.glb'];
     const result = await this.assets.loadAll(urls);
+    // The soldier is not a prop: adding it to `urls` would send it through `placeProps`.
+    void this.assets
+      .loadGLTF('./models/characters/soldier.glb')
+      .then((gltf) => this.attachSoldier(gltf))
+      .catch((err: unknown) =>
+        console.warn('[soldier] rigged squad unavailable, keeping placeholder', err),
+      );
     for (const url of result.loaded) {
       const gltf = await this.assets.loadGLTF(url);
       if (url.includes('barrel')) this.placeProps(gltf.scene, 8, 0.9);
@@ -125,6 +141,40 @@ export class GameView {
     }
   }
 
+  /** Debug/probe access to the rig; null while the placeholder is still the only squad. */
+  rig(): { ready: boolean; count: number; state: string; thigh: number[] } | null {
+    return this.soldier?.debugSample() ?? null;
+  }
+
+  /** Swap the placeholder for the rig. Called once, after the GLB resolves. */
+  private attachSoldier(gltf: GLTF): void {
+    if (this.soldier) return;
+    const soldier = new SoldierView(gltf);
+    soldier.setState(this.stateForPhase(this.game.state.phase));
+    soldier.setVisible(this.squadVisible);
+    this.soldier = soldier;
+    this.scene.levelRoot.add(soldier.group);
+    // Hide the capsules only now that a real rig exists to take their place.
+    this.squad.setVisible(false);
+  }
+
+  /** Phase to clip. Combat clips land properly in Phase 4; these are the honest stand-ins. */
+  private stateForPhase(phase: Phase): SoldierState {
+    switch (phase) {
+      case 'marching':
+        return 'walk';
+      case 'clear':
+      case 'won':
+        return 'shoot';
+      case 'lost':
+        return 'death';
+      case 'ready':
+      case 'question':
+      default:
+        return 'idle';
+    }
+  }
+
   resize(width: number, height: number, dpr: number): void {
     this.renderer.resize(width, height, dpr);
     this.camera.setAspect(this.renderer.aspect);
@@ -140,7 +190,15 @@ export class GameView {
     this.camera.update(s.squadX, s.squadZ, dt);
     this.lighting.follow(s.squadX, s.squadZ);
     this.environment.update(s.squadZ);
-    if (this.squadVisible) this.squad.update(s.army, s.squadX, s.squadZ, s.elapsed);
+    if (this.squadVisible) {
+      // The placeholder still owns the formation maths (and the legacy 64-man count); the rig
+      // reads its slots so both can never drift into two different shapes.
+      this.squad.update(s.army, s.squadX, s.squadZ, s.elapsed);
+      // Legacy rule: the simulation freezes while a gate question is open, so the men must stop
+      // striding too - otherwise the answer sheet hovers over a squad that keeps walking.
+      const animateDt = s.phase === 'question' || s.paused ? 0 : dt;
+      this.soldier?.update(this.squad.slots, this.squad.centreM(s.squadX), s.squadZ, animateDt);
+    }
 
     this.renderer.gl.render(this.scene.scene, this.camera.camera);
   }
@@ -210,6 +268,8 @@ export class GameView {
   }
 
   dispose(): void {
+    this.soldier?.dispose();
+    this.soldier = null;
     this.squad.dispose();
     this.zombies.dispose();
     this.environment.dispose();

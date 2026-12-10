@@ -74,7 +74,7 @@
 | 区段 | z 范围 | 内容 |
 | --- | --- | --- |
 | 后方营区 | −14 … −6 | 帐篷/箱子/灯杆（Poly Haven 道具，减面后） |
-| 队伍区 | −6 … 0 | 楔形阵型（最多 84 人） |
+| 队伍区 | −6 … 0 | 楔形阵型（最多 64 人） |
 | 交战线 | 0 … 12 | 僵尸下行、射手停火区（对应 70<y<404 px → 3…17.7 m） |
 | 门区 | 每 18 m 一组 | 加法门/减法门（左右各 1，中心距 ±2.6 m 对应 ±60 px） |
 | 远景 | 60 … 90 | 尸群剪影墙（**用 InstancedMesh 的静态剪影**，不是真僵尸）、枯树、墓碑、雾 |
@@ -131,14 +131,14 @@ near/far = 1 … 200
 
 | 指标 | 目标 | 采集方式 |
 | --- | --- | --- |
-| Draw calls | **≤ 120**（84 人战斗场景） | `renderer.info.render.calls` |
+| Draw calls | **≤ 120**（64 人战斗场景） | `renderer.info.render.calls` |
 | Triangles | ≤ 350 k | `renderer.info.render.triangles` |
 | 逻辑 update | ≤ **2.0 ms/帧**（不含渲染） | 自建 profiler（`performance.now()` 包 `systems.update`） |
 | 动画更新 | LOD0（最近 24 人）60 Hz；其余 **30 Hz**；屏幕外 0 Hz | AnimationSystem 的 `updateRate` |
 | GC | update 循环内**零** `new Vector3/Array` | 复用 `_v3a/_v3b` 模块级临时量；CI 里 ESLint 规则禁止 `new THREE.Vector3` 出现在 `systems/` |
 | 内存 | 连续重开 10 次，`usedJSHeapSize` 不单调增长（±10%） | Playwright 采样 |
 
-- 角色：**SkinnedMesh + 共享骨架/几何**（`SkeletonUtils.clone`），每角色独立 `AnimationMixer`（84 个 mixer 是可接受的，成本在骨骼矩阵更新）。
+- 角色：**SkinnedMesh + 共享骨架/几何**（`SkeletonUtils.clone`），每角色独立 `AnimationMixer`（64 个 mixer 是可接受的，成本在骨骼矩阵更新）。
 - **绝对不用** InstancedMesh 承载带独立骨骼动画的角色（用户方案已明确）。
 - 静态道具/剪影/墓碑/星点：`InstancedMesh` 或 `Points`。
 - 对象池：子弹（cap 320）、命中粒子（cap 260）、飘字（3D Sprite，cap 40）、门牌（不池化，最多 2 可见）。
@@ -208,7 +208,7 @@ window.__game = {
 | --- | --- |
 | 无 GPU，FPS 无法本地验证 | 先做 §7 的可度量指标；FPS 交给用户真机，提供 `?stats=1` 面板 |
 | Blender 未安装 | Phase 3 step 0：`apt install blender`（4.0.2），脚本化建模，产物 CI 可复现 |
-| 84 人 × 独立 mixer 的 CPU 成本 | 30 Hz 降频 + 远处冻结 + 单骨架共享（`SkeletonUtils.clone` 共享 geometry/material） |
+| 64 人 × 独立 mixer 的 CPU 成本 | 30 Hz 降频 + 远处冻结 + 单骨架共享（`SkeletonUtils.clone` 共享 geometry/material） |
 | 正交相机 + 阴影 → 阴影分辨率不够 | shadow camera 只包 ±7 m，2048² → 约 2.9 cm/texel，够用 |
 | 竖屏视野太窄 | 视野 26 m 高、7.3 m 宽；横屏时自动提高 `viewHeight` 到 20 m 并放宽 x |
 | 环境道具风格写实 | 换平面材质/顶点色；纹理直接丢弃（保留形状） |

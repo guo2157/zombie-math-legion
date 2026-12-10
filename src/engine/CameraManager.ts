@@ -3,7 +3,7 @@ import { CONFIG } from '../app/GameConfig';
 import { damp } from '../core/Time';
 
 /**
- * Fixed isometric-like camera: orthographic (84 soldiers never distort at the edges),
+ * Fixed isometric-like camera: orthographic (64 soldiers never distort at the edges),
  * 55° pitch, looking straight down +z, tracking the squad with a damped follow and a clamped
  * lateral drift. All parameters come from `CONFIG.camera` — no magic numbers elsewhere.
  */
