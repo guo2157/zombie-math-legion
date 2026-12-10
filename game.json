@@ -1,0 +1,54 @@
+{
+  "id": "zombie-math-legion",
+  "title": "丧尸数学军团",
+  "description": "带枪小队守住防线，向成群涌来的丧尸开火；每名队员一支枪，人数越多弹幕越密。遇到加减法门输入答案，减法门减人，丧尸撞线则同归于尽。共 7 关，四种敌人：普通、大块头、戴铁桶的装甲丧尸，以及会朝队伍开枪的射手丧尸——子弹打中人，一人一颗，挪开就能躲。",
+  "genre": "casual",
+  "genreId": "strategy",
+  "style": "pixel",
+  "setting": "fantasy",
+  "multiplayer": false,
+  "maxPlayers": 1,
+  "orientation": "portrait",
+  "status": "draft",
+  "entry": "index.html",
+  "controls": "左右拖动小队，点数字键盘输入答案",
+  "playableAd": false,
+  "i18n": {
+    "zh-CN": {
+      "title": "丧尸数学军团",
+      "description": "小队自动开枪打丧尸，走到加减法门前答对题目才能通过。7 关递进，敌人有普通丧尸、大块头、铁桶丧尸和会开枪的射手丧尸，一中弹就少一个人。",
+      "controls": "左右拖动小队，点键盘输入答案"
+    }
+  },
+  "remix": {
+    "params": [
+      {
+        "id": "speed",
+        "label": "行军速度",
+        "unit": "×",
+        "min": 0.5,
+        "max": 2,
+        "step": 0.1,
+        "default": 1
+      },
+      {
+        "id": "army",
+        "label": "初始人数",
+        "unit": "",
+        "min": 3,
+        "max": 20,
+        "step": 1,
+        "default": 5
+      },
+      {
+        "id": "foe",
+        "label": "丧尸强度",
+        "unit": "×",
+        "min": 0.5,
+        "max": 1.2,
+        "step": 0.05,
+        "default": 0.9
+      }
+    ]
+  }
+}

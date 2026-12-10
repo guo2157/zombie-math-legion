@@ -1,0 +1,1599 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>丧尸数学军团</title>
+<style>
+  @font-face{font-family:'Baloo 2';src:url('assets/baloo2-800.woff2') format('woff2');font-weight:600 900;font-style:normal;font-display:block}
+  *{box-sizing:border-box}
+  html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#0e0c1d;touch-action:none;
+    -webkit-tap-highlight-color:transparent}
+  body{display:flex;align-items:center;justify-content:center}
+  canvas{display:block;width:min(100vw,56.25dvh);height:min(100dvh,177.777vw);touch-action:none;
+    user-select:none;image-rendering:pixelated;outline:none}
+  .sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+  canvas:focus-visible{outline:2px solid #ffc25c;outline-offset:-2px}
+</style></head>
+<body>
+<canvas tabindex="0" role="application" aria-describedby="live" aria-label="丧尸数学军团：拖动小队经过加减门，答对题目增加人数，减法门减少人数，丧尸撞到防线会与一名队员同归于尽"></canvas>
+<p id="live" class="sr-only" aria-live="polite"></p>
+<script type="importmap">
+{ "imports": { "three": "./vendor/three.module.js" } }
+</script>
+<script type="module">
+import { armyPoints, battleReady, battleWon, applyOp, makeQuestion, lineBreached, tradeAtLine, runSelfTests } from './logic.js';
+import { z3d } from './z3d.js';
+
+const META = { zh: '丧尸数学军团', en: 'Zombie Math Legion',
+  hint: '左右拖动 · 算对答案 · 别让丧尸咬到人' };
+const canvas = document.querySelector('canvas');
+const c = canvas.getContext('2d');
+const live = document.getElementById('live');
+const zh = navigator.language.toLowerCase().startsWith('zh');
+const T = (a, b) => zh ? a : b;
+const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+const W = 360, H = 640;
+const SPEED = 92, GAP = 410, HIT_Y = 470, ROAD_L = 43, ROAD_R = 317;
+// The squad stands here; any zombie that reaches the line ends the run.
+const LINE_Y = 500;
+// Only addition and subtraction: the gate sign is the whole lesson.
+// Rows 3 and 6 are minus-only, so the squad cannot dodge subtraction forever.
+// Plus values stay high enough that a careful run still outgrows the horde.
+const ROWS = [['+4', '+5'], ['+6', '−2'], ['−3', '−4'], ['+8', '+9'],
+              ['−3', '+10'], ['−4', '−5'], ['+11', '+12'], ['+13', '−4']];
+const START_ARMY = 5;
+// Seven levels. Level 1 is the tuned baseline, byte for byte: same gates, same horde.
+// Each next level takes one small step — +8% zombie HP, ~3% faster spawns, a few more
+// brutes and buckets, a slightly bigger final horde — and the starting squad grows just
+// enough that the arithmetic stays in range. Bucket zombies only appear from level 2 on,
+// so the first level still feels exactly like the version the player already knows.
+const GATES = [
+  ROWS,
+  [['+5', '+6'], ['+7', '−2'], ['−3', '−4'], ['+9', '+10'], ['−4', '+11'], ['−5', '−6'], ['+12', '+13'], ['+14', '−5']],
+  [['+6', '+7'], ['+8', '−3'], ['−4', '−5'], ['+10', '+11'], ['−4', '+12'], ['−5', '−6'], ['+13', '+14'], ['+15', '−6']],
+  [['+7', '+8'], ['+9', '−3'], ['−4', '−6'], ['+11', '+12'], ['−5', '+13'], ['−6', '−7'], ['+14', '+15'], ['+16', '−6']],
+  [['+8', '+9'], ['+10', '−4'], ['−5', '−6'], ['+12', '+13'], ['−5', '+14'], ['−6', '−8'], ['+15', '+16'], ['+17', '−7']],
+  [['+9', '+10'], ['+11', '−4'], ['−6', '−7'], ['+13', '+14'], ['−6', '+15'], ['−7', '−8'], ['+16', '+18'], ['+18', '−8']],
+  [['+10', '+11'], ['+12', '−5'], ['−7', '−8'], ['+14', '+16'], ['−7', '+17'], ['−8', '−9'], ['+18', '+20'], ['+20', '−9']],
+];
+// Difficulty went up a notch across the board (hp, spawn gap, burst, finale) and the
+// shooter joins the roster: a zombie that stops and fires at the squad, one bullet = one
+// soldier. Everything is one small step per level, but every step now also brings guns.
+const LEVELS = [
+  { army: 5,  hp: 1.03, gap: 1.00, cap: 0,  burst: 1.00, brute: .04, bucket: 0,   gun: .03, horde: 1.00, gates: GATES[0] },
+  { army: 8,  hp: 1.14, gap: .94,  cap: 4,  burst: 1.06, brute: .07, bucket: .05, gun: .04, horde: 1.06, gates: GATES[1] },
+  { army: 10, hp: 1.24, gap: .91,  cap: 8,  burst: 1.12, brute: .09, bucket: .07, gun: .05, horde: 1.14, gates: GATES[2] },
+  { army: 12, hp: 1.34, gap: .88,  cap: 12, burst: 1.18, brute: .11, bucket: .09, gun: .06, horde: 1.22, gates: GATES[3] },
+  { army: 14, hp: 1.45, gap: .85,  cap: 16, burst: 1.24, brute: .13, bucket: .11, gun: .07, horde: 1.30, gates: GATES[4] },
+  { army: 16, hp: 1.56, gap: .82,  cap: 20, burst: 1.30, brute: .15, bucket: .13, gun: .08, horde: 1.40, gates: GATES[5] },
+  { army: 18, hp: 1.68, gap: .79,  cap: 24, burst: 1.36, brute: .17, bucket: .15, gun: .10, horde: 1.50, gates: GATES[6] },
+];
+const LAST_LEVEL = LEVELS.length - 1;
+// Horde tuning, scaled from canvas-vampire-survivors (MAX_ENEMIES 300, spawn
+// accumulator with a time-shrinking interval) down to a 360px lane.
+const ZOMBIE_CAP = 72, BULLET_SPD = 430;
+// The horde is a mirror of the squad: a five-man squad faces a trickle, a fifty-man
+// squad faces a wall. Without this the early gates drown a small army before the
+// player gets to answer anything.
+const zombieCap = () => Math.min(ZOMBIE_CAP + level * 3, 8 + Math.round(army * 1.1) + level * 3);
+
+/* ---------- design tokens (see DESIGN.md) ---------- */
+const P = {
+  ink: '#1b1830', ink2: '#241f3d', dusk: '#332c56', dusk2: '#3d3563',
+  paper: '#fdf8ee', paperShade: '#e4d9c4', paperRule: '#d9cdb6',
+  chalk: '#eef0ea', ui: '#b9b2d0', uiDim: '#8b83a8',
+  lantern: '#ffc25c', lanternHi: '#ffe6b4',
+  mint: '#3ec48b', mintDeep: '#1f8f60',
+  tomato: '#ff6a5a', tomatoDeep: '#c93a2c',
+  veil: 'rgba(14,11,28,.72)',
+};
+const numFont = s => `800 ${s}px "Baloo 2","WenQuanYi Zen Hei",sans-serif`;
+const uiFont  = s => `400 ${s}px "PingFang SC","Noto Sans CJK SC","Microsoft YaHei","WenQuanYi Zen Hei",sans-serif`;
+
+/* ---------- sprites drawn in code ---------- */
+function sprite(colors, arms = false) {
+  const s = document.createElement('canvas'); s.width = 14; s.height = 18;
+  const g = s.getContext('2d');
+  const put = (x, y, w, h, col) => { g.fillStyle = col; g.fillRect(x, y, w, h); };
+  if (arms) { put(0, 7, 3, 2, colors.skin); put(11, 7, 3, 2, colors.skin); }
+  put(3, 0, 8, 2, colors.helmet);
+  put(2, 2, 10, 4, colors.helmet);
+  put(4, 6, 6, 3, colors.skin);
+  put(1, 9, 12, 1, colors.belt);
+  put(3, 10, 8, 5, colors.body);
+  put(3, 15, 3, 3, colors.leg ? colors.leg : '#243040');
+  put(8, 15, 3, 3, colors.leg ? colors.leg : '#243040');
+  if (colors.eye) { put(5, 6, 2, 2, colors.eye); put(9, 6, 2, 2, colors.eye); }
+  return s;
+}
+const sprBlue = sprite({ helmet: '#8fd0ff', skin: '#ffe1b0', belt: '#e8f6ff', body: '#2f7fc0', leg: '#22304a' });
+const sprZombie = sprite({ helmet: '#4f6b3c', skin: '#a5d183', belt: '#33502a', body: '#638f4c', eye: '#16220f' }, true);
+const sprZombieHurt = sprite({ helmet: '#8a4740', skin: '#e5a8a0', belt: '#5c2f2a', body: '#a5554a', eye: '#341411' }, true);
+const sprHorde = sprite({ helmet: '#2a2447', skin: '#322b55', belt: '#2a2447', body: '#2d2750', eye: '#ffa863' }, true);
+const sprRunner = sprite({ helmet: '#7a3f2a', skin: '#e8b48c', belt: '#4a2418', body: '#a8563a', leg: '#3a1c12', eye: '#ffd25c' }, true);
+const sprBrute = sprite({ helmet: '#3b2b52', skin: '#8a7a6a', belt: '#241a33', body: '#4a3a63', leg: '#1c1428', eye: '#ff6a5a' }, true);
+const sprBucket = sprite({ helmet: '#59636f', skin: '#a9c78f', belt: '#3a4448', body: '#5f7d4e', leg: '#2b3328', eye: '#ffd25c' }, true);
+const sprShooter = sprite({ helmet: '#4a3550', skin: '#b9c99a', belt: '#2c2033', body: '#5a4a6b', leg: '#241a2c', eye: '#ff9a3c' }, true);
+
+// An upside-down pail: rim, two ribs, a bent handle. The same shape is used on the title
+// roster and on the field, so the bucket zombie is recognisable before you meet one.
+function drawPail(cx, topY, w, h) {
+  const x = cx - w / 2;
+  c.fillStyle = '#95a2b4'; c.fillRect(x, topY, w, h);
+  c.fillStyle = '#c6d0dd'; c.fillRect(x + 1, topY + .5, w - 2, 2);
+  c.fillStyle = '#6c798b'; c.fillRect(x, topY + h - 3.5, w, 3.5);
+  c.fillStyle = 'rgba(52,63,80,.30)';
+  c.fillRect(x + w * .34, topY + 3, 2, h - 7); c.fillRect(x + w * .66, topY + 3, 2, h - 7);
+  c.strokeStyle = '#7f8c9e'; c.lineWidth = 1.1;
+  c.beginPath(); c.moveTo(x + 1.5, topY + 2);
+  c.quadraticCurveTo(x - 4, topY + h * .6, x + 1, topY + h - 3); c.stroke();
+}
+
+/* ---------- audio ---------- */
+let audio = null, muted = false, musicOn = false, musicTimer = null, musicStep = 0, musicBus = null;
+const MUSIC_VOL = .12;
+
+function wake() {
+  if (!audio) {
+    const A = window.AudioContext || window.webkitAudioContext;
+    if (A) try { audio = new A(); } catch {}
+  }
+  if (!audio) return;
+  if (audio.state === 'suspended') audio.resume().then(startMusic).catch(() => {});
+  else if (audio.state === 'running') startMusic();
+}
+
+// Everything is synthesised: a single-file game cannot ship an mp3, and an oscillator
+// costs nothing to load. tone() is the melodic half, noise() the percussive half.
+function tone(f = 520, dur = .14, type = 'triangle', vol = .045, when = 0, dest = null) {
+  if (muted || !audio || audio.state !== 'running') return;
+  const t = audio.currentTime + when;
+  const o = audio.createOscillator(), g = audio.createGain();
+  o.type = type;
+  o.frequency.setValueAtTime(f, t);
+  o.frequency.exponentialRampToValueAtTime(Math.max(40, f * .55), t + dur);
+  g.gain.setValueAtTime(vol, t);
+  g.gain.exponentialRampToValueAtTime(.001, t + dur + .02);
+  o.connect(g); g.connect(dest || audio.destination);
+  o.start(t); o.stop(t + dur + .04);
+}
+
+let noiseBuf = null;
+function noise(dur = .08, vol = .06, freq = 1400, q = 1.2, when = 0) {
+  if (muted || !audio || audio.state !== 'running') return;
+  if (!noiseBuf) {
+    noiseBuf = audio.createBuffer(1, Math.floor(audio.sampleRate * .4), audio.sampleRate);
+    const d = noiseBuf.getChannelData(0);
+    for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+  }
+  const t = audio.currentTime + when;
+  const src = audio.createBufferSource(); src.buffer = noiseBuf;
+  const bp = audio.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = freq; bp.Q.value = q;
+  const g = audio.createGain();
+  g.gain.setValueAtTime(vol, t);
+  g.gain.exponentialRampToValueAtTime(.001, t + dur);
+  src.connect(bp); bp.connect(g); g.connect(audio.destination);
+  src.start(t); src.stop(t + dur + .02);
+}
+
+/* ---------- 8-bit score: 16-step loop, 100 bpm, bass + lead + kick + hat ---------- */
+const BASS_F = [65.41, 65.41, 98.00, 98.00, 110.00, 110.00, 87.31, 98.00];
+const LEAD_F = [329.63, 392.00, 440.00, 392.00, 329.63, 293.66, 261.63, 293.66,
+                349.23, 392.00, 440.00, 523.25, 493.88, 392.00, 440.00, 392.00];
+
+function startMusic() {
+  if (!audio || muted || musicOn || audio.state !== 'running') return;
+  musicOn = true; musicStep = 0;
+  musicBus = audio.createGain();
+  musicBus.gain.value = MUSIC_VOL;
+  musicBus.connect(audio.destination);
+  musicTimer = setInterval(musicTick, 150);
+  musicTick();
+}
+function stopMusic() {
+  musicOn = false;
+  if (musicTimer) { clearInterval(musicTimer); musicTimer = null; }
+  if (musicBus) { try { musicBus.disconnect(); } catch {} musicBus = null; }
+}
+function musicTick() {
+  if (!musicOn || !audio || muted || audio.state !== 'running') return;
+  const s = musicStep % 16;
+  if (s % 2 === 0) {
+    const f = BASS_F[(s / 2) % 8];
+    tone(f, .3, 'triangle', .5, 0, musicBus);
+    tone(f * 2, .16, 'square', .12, 0, musicBus);
+  }
+  tone(LEAD_F[s], .2, 'square', .2, 0, musicBus);
+  if (s % 8 === 0) { tone(120, .18, 'sine', .5, 0, musicBus); noise(.05, .1, 220); }
+  if (s % 4 === 2) noise(.03, .05, 5200, 2);
+  musicStep++;
+}
+
+const sndShoot = () => { noise(.045, .05, 2600, .9); tone(220, .04, 'square', .03); };
+const sndHit = () => noise(.03, .04, 3400, 1.5);
+const sndKill = () => { tone(300, .09, 'square', .04); tone(180, .12, 'sawtooth', .03, .04); };
+const sndRight = () => { tone(660, .1, 'triangle', .06); tone(990, .14, 'triangle', .06, .09); };
+const sndWrong = () => { tone(180, .2, 'sawtooth', .05); noise(.12, .05, 400); };
+const sndKey = () => tone(1200, .03, 'sine', .03);
+const sndBite = () => { tone(120, .18, 'sawtooth', .07); noise(.14, .07, 300); };
+const sndWin = () => { [523, 659, 784, 1047].forEach((f, i) => tone(f, .16, 'triangle', .07, i * .11)); };
+const sndLose = () => { [392, 330, 262, 196].forEach((f, i) => tone(f, .2, 'sawtooth', .06, i * .13)); };
+// metal on metal: the bucket takes the bullet, the body underneath does not
+const sndClang = () => { noise(.06, .07, 3200, 3.2); tone(1560, .06, 'square', .035); };
+const sndBreak = () => { noise(.1, .08, 2600, 2.4); tone(700, .1, 'triangle', .04); };
+// title screen needs a voice of its own: one tap unlocks audio and answers with a chime
+const sndUi = () => { tone(784, .09, 'triangle', .06); tone(1175, .14, 'triangle', .05, .08); };
+const sndLevelClear = () => { [523, 659, 784, 1047, 1319].forEach((f, i) => tone(f, .18, 'triangle', .06, i * .1)); };
+// the shooter's report is lower and duller than the squad's rifles, so you can hear who fired
+const sndFoeShot = () => { noise(.06, .05, 900, 1.6); tone(150, .1, 'sawtooth', .04); };
+// a soldier taking a bullet: a body thud, not a zombie bite
+const sndHurt = () => { tone(96, .14, 'square', .06); noise(.1, .06, 420, 1.1); };
+
+/* ---------- state ---------- */
+let phase = 'ready', elapsed = 0, army = START_ARMY, px = 150, score = 0, last = 0, shake = 0, flash = 0;
+let level = 0, levelKills = 0, banked = false, levelStartArmy = START_ARMY, nextBonus = 0;
+let gates = [], zombies = [], bullets = [], foes = [], particles = [], labels = [], clashes = [];
+let battle = false, battleClock = 0, enemies = 0, targetEnemy = 0, battleCarry = 0, originalArmy = 0, hordeQuota = 0, hordeSpawned = 0;
+let modal = null, asked = 0, right = 0, kills = 0, result = '', activePointer = null;
+let fireTimer = 0, spawnTimer = 0, muzzle = 0, zombieId = 0;
+let keyPress = {}, btnPress = {};
+
+/* ---------- layout: buttons & keypad ---------- */
+const KEYS = [];
+const KX0 = 32, KY0 = 300, KW = 92, KH = 70, KGX = 10, KGY = 8;
+['1','2','3','4','5','6','7','8','9','清除','0','确定'].forEach((label, i) => {
+  KEYS.push({ label, x: KX0 + (i % 3) * (KW + KGX), y: KY0 + Math.floor(i / 3) * (KH + KGY), w: KW, h: KH });
+});
+const SHEET = { x: 16, y: 92, w: 328, h: 524 };
+const BTN_START = { x: 92, y: 362, w: 176, h: 64, label: T('开始游戏', 'START') };
+// The clear screen and the result screen are the same decision ("continue"), so their
+// primary action gets one slot on the screen instead of two different ones.
+const BTN_AGAIN = { x: 92, y: 520, w: 176, h: 56, label: T('再玩一次', 'PLAY AGAIN') };
+const BTN_NEXT  = { x: 92, y: 520, w: 176, h: 56, label: T('下一关', 'NEXT LEVEL') };
+// r is the radius that is drawn; hit is the radius that is tappable (22 logical px = 44 CSS
+// px on a 390px phone, the minimum a thumb can reliably hit).
+const BTN_SOUND = { x: 334, y: 20, r: 14, hit: 22 };
+// Title-screen music chip: one tap unlocks the AudioContext and starts the BGM *without*
+// launching the run, so the menu is not silent and the start button still means "start".
+const BTN_MUSIC = { x: 108, y: 442, w: 144, h: 38 };
+// One card frame for both end-of-level screens. They used to be 340 and 512 tall at
+// different tops, so the "continue" button moved between two consecutive screens.
+const CARD = { x: 24, y: 120, w: 312, h: 500 };
+
+// One level's worth of world: gates, horde, timers. Shared by the first level and by
+// every "next level", so a restart and a level transition start from the same state.
+function resetWorld(lv, bonus = 0) {
+  const L = LEVELS[lv];
+  level = lv;
+  // A fresh squad every level, plus a small reinforcement bonus earned by finishing the
+  // previous one with men to spare. Capped, so carrying never snowballs into an easy run.
+  army = L.army + bonus; levelStartArmy = army; nextBonus = 0; px = 150;
+  gates = L.gates.map((r, i) => ({ y: -i * GAP - 160, ops: i % 2 ? [...r].reverse() : r, done: false }));
+  zombies = []; bullets = []; foes = []; particles = []; labels = []; clashes = [];
+  battle = false; battleClock = 0; enemies = 0; targetEnemy = 0; battleCarry = 0; originalArmy = 0; hordeQuota = 0; hordeSpawned = 0;
+  modal = null; levelKills = 0; banked = false; result = ''; shake = 0; flash = 0;
+  fireTimer = 0; spawnTimer = 0; muzzle = 0; keyPress = {}; btnPress = {};
+}
+function init() {
+  phase = 'ready'; elapsed = 0; score = 0; asked = 0; right = 0; kills = 0; activePointer = null;
+  resetWorld(0);
+}
+function startLevel(lv, bonus = 0) {
+  resetWorld(lv, bonus);
+  phase = 'marching';
+  seedHorde();
+  live.textContent = T(`第 ${lv + 1} 关开始`, `Level ${lv + 1}`);
+}
+
+/* ---------- fx ---------- */
+function burst(x, y, color = P.lantern, n = 12, spread = 170) {
+  for (let i = 0; i < n; i++) particles.push({ x, y, vx: (Math.random() - .5) * spread, vy: (Math.random() - .7) * spread, t: .6, color });
+  if (particles.length > 260) particles.splice(0, particles.length - 260);
+}
+function pop(text, x = 180, y = 330, color = P.lanternHi, size = 23) {
+  labels.push({ text, x, y, color, t: 1, size });
+}
+// Score is banked once per level, whether it ends in a clear or a wipe: survivors are
+// worth 10, kills 2. Level 7 clear therefore always beats dying on level 7.
+function bankScore() {
+  if (banked) return;
+  banked = true;
+  score += Math.round(army * 10 + levelKills * 2);
+}
+function end(win, text) {
+  phase = win ? 'won' : 'lost'; result = text; activePointer = null; modal = null;
+  stopMusic();
+  if (win) sndWin(); else sndLose();
+  live.textContent = win ? T('挑战成功', 'Success') : T('挑战结束', 'Run over');
+}
+
+/* ---------- gates ---------- */
+function openQuestion(gate, side) {
+  let op = gate.ops[side];
+  // The keypad has no minus key, and a gate should never ask a question with a negative
+  // answer: a minus gate the squad cannot afford flips to addition (the banner redraws).
+  if (op[0] === '−' && army <= Number(op.slice(1))) {
+    op = '+' + op.slice(1);
+    gate.ops[side] = op;
+  }
+  modal = {
+    op, q: makeQuestion(army, op), before: army, input: '', msg: '',
+    wrong: 0, state: 'ask', hold: 0, shake: 0, askedAt: elapsed,
+  };
+  asked++;
+  phase = 'question';
+  tone(520, .1);
+  live.textContent = modal.q.text;
+}
+
+function answerCorrect() {
+  const before = army;
+  army = applyOp(modal.op, army);
+  modal.before = before;
+  modal.input = String(modal.q.answer);
+  modal.state = 'correct';
+  modal.hold = .95;
+  right++;
+  sndRight(); buzz(14);
+  say(T(`答对，现在 ${army} 人`, `Correct — ${army} in the squad`));
+  burst(180, 300, P.mint, 22, 240);
+  if (army <= 0) { end(false, T('小队被清零了', 'Squad wiped out')); return; }
+}
+
+function submitAnswer() {
+  if (modal.state !== 'ask') return;
+  if (!modal.input) { modal.msg = T('先填上答案哦', 'Type an answer first'); return; }
+  const value = Number(modal.input);
+  if (value === modal.q.answer) answerCorrect();
+  else {
+    modal.wrong++;
+    modal.shake = 1;
+    modal.input = '';
+    modal.msg = modal.wrong >= 2
+      ? (modal.q.op === '+' ? T(`从 ${modal.q.a} 往后数 ${modal.q.b} 下`, `Count up ${modal.q.b} from ${modal.q.a}`)
+                            : T(`从 ${modal.q.a} 往前数 ${modal.q.b} 下`, `Count back ${modal.q.b} from ${modal.q.a}`))
+      : T('再算一次', 'Try again');
+    sndWrong();
+  }
+}
+
+function tapKey(label) {
+  if (!modal || modal.state !== 'ask') return;
+  sndKey(); if (label !== '确定') buzz(5);
+  if (label === '清除') { modal.input = ''; modal.msg = ''; return; }
+  if (label === '确定') { submitAnswer(); return; }
+  if (modal.input.length < 3) { modal.input += label; modal.msg = ''; }
+}
+
+/* ---------- spawning ---------- */
+// Four archetypes. Same split as the reference's bat / zombie / golem, plus the bucket:
+// cheap filler, fast runner, tanky brute, and an armoured walker whose helmet soaks
+// bullets before its body takes any damage (the Plants-vs-Zombies convention — the
+// bucket is a separate hit pool, not extra HP, so "shoot the helmet off" reads clearly).
+const ZTYPE = {
+  walker: { hp: 2, vy: [62, 84], w: 18, h: 23, armor: 0 },
+  runner: { hp: 2, vy: [126, 160], w: 15, h: 20, armor: 0 },
+  brute:  { hp: 6, vy: [32, 44], w: 27, h: 34, armor: 0 },
+  bucket: { hp: 3, vy: [48, 62], w: 20, h: 26, armor: 5 },
+  // The shooter walks a little, then stops and fires at the squad. One bullet = one
+  // soldier, so it is the only enemy that can hurt the player without touching the line.
+  shooter: { hp: 4, vy: [36, 50], w: 20, h: 27, armor: 0, gun: true },
+};
+// However many the dice roll, only a couple of shooters share the road at once — five of
+// them firing together is not difficulty, it is a wall of unavoidable damage.
+const shooterCap = () => 2 + Math.floor(level / 4);
+// The horde comes down a corridor in the middle of the road. The corridor is fixed per level
+// and never looks at the player: zombies walk where they walk, the player chooses where to
+// stand. It widens with the level because the squad can hold a wider front by then.
+const corridorHalf = () => Math.min((ROAD_R - ROAD_L) / 2 - 10, 40 + level * 6);
+function hordeX() {
+  const h = corridorHalf();
+  return 180 + (Math.random() * 2 - 1) * h;
+}
+function spawnZombie(type = 'walker', y = -30, x = hordeX(), limit, hpMult = 1) {
+  if (zombies.length >= zombieCap()) return false;
+  if (type === 'shooter' && zombies.filter(z => !z.dead && z.type === 'shooter').length >= shooterCap()) type = 'walker';
+  const t = ZTYPE[type] || ZTYPE.walker;
+  const hp = Math.max(1, Math.round(t.hp * hpMult));
+  const armor = t.armor ? Math.max(1, Math.round(t.armor * hpMult)) : 0;
+  zombies.push({
+    id: ++zombieId, type, x, y,
+    vy: t.vy[0] + Math.random() * (t.vy[1] - t.vy[0]),
+    limit: limit ?? LINE_Y + 4,
+    hp, maxHp: hp, armor, maxArmor: armor, big: type === 'brute', gun: !!t.gun,
+    cd: .7 + Math.random() * .9,          // one beat after spawning, then it opens fire flash: 0,
+    sway: Math.random() * 6.28, hurt: 0, dead: false, step: Math.random() * 6.28,
+  });
+  return true;
+}
+
+// One burst shares a spawn line, so the horde reads as a wall instead of scattered singles.
+function spawnBurst(passed) {
+  const L = LEVELS[level];
+  // Pressure tracks headcount, not just progress: the squad's own size sets how much
+  // it can absorb, so the fight stays survivable long enough to keep answering gates.
+  const ratio = Math.min(1, army / 26);
+  // The lane pull made almost every bullet land, so the horde is fed faster than before:
+  // otherwise everything dies on arrival and the road reads as empty.
+  const burst = Math.max(1, Math.round((1 + passed * 0.3) * (0.45 + ratio) * L.burst * 1.85));
+  // A squad on its last legs only faces shamblers: it buys the player time to answer
+  // the next gate instead of dying to a runner they had no way to stop.
+  const desperate = army <= 3;
+  const runnerChance = desperate ? 0 : passed >= 2 ? 0.3 : 0.12;
+  const bruteChance = desperate ? 0 : Math.max(L.brute, passed >= 4 ? 0.15 : 0);
+  // Buckets arrive with the second level and thin out early in a level, then thicken.
+  const bucketChance = desperate ? 0 : L.bucket * (passed >= 2 ? 1 : 0.5);
+  const gunChance = desperate ? 0 : L.gun * (passed >= 1 ? 1 : 0.6);
+  const hpMult = (1 + passed * 0.15) * L.hp;   // same idea as the reference's time-scaling hp
+  // Spread the burst down the lane instead of stacking it on the top edge: the screen
+  // must read as a horde on every frame, not as a queue at the horizon.
+  const yBase = -20 + Math.random() * 150;
+  for (let i = 0; i < burst; i++) {
+    const r = Math.random();
+    const type = r < bucketChance ? 'bucket'
+      : r < bucketChance + gunChance ? 'shooter'
+      : r < bucketChance + gunChance + bruteChance ? 'brute'
+      : r < bucketChance + gunChance + bruteChance + runnerChance ? 'runner' : 'walker';
+    spawnZombie(type, yBase + Math.random() * 22, hordeX(), undefined, hpMult);
+  }
+}
+
+// Firepower is a direct function of the army: a small squad simply cannot hold the line.
+function fireInterval() {
+  // The volley already scales with headcount; stretching the gap keeps
+  // "40 people" from turning into an unreadable wall of tracer.
+  // Straight fire wastes any shot that is not lined up, so the volley fires a little more
+  // often than the old homing volley did to keep the same kill curve.
+  return Math.max(.24, .85 - army * .011);
+}
+
+// Every soldier carries a gun: a volley is literally one round per person.
+// 6 people fire 6 rounds, 30 people fire 30. That is the whole promise of the gate.
+// Shots go straight up — no lead, no fan, no curve. Where a bullet hits is therefore
+// exactly where the soldier stands, so the squad's footprint IS its field of fire: aim by
+// dragging the squad under the column you want to mow down.
+const MAX_VOLLEY = 64;
+function fireVolley() {
+  const slots = squadSlots(Math.min(army, 84));
+  const cx = squadCenter(slots);
+  const n = Math.min(slots.length, MAX_VOLLEY);
+  for (let i = 0; i < n; i++) {
+    const s = slots[i];
+    const bx = Math.max(10, Math.min(W - 10, cx + s.x)), by = s.y - 10;
+    bullets.push({ x: bx, y: by, vx: 0, vy: -BULLET_SPD, t: 1.2 });
+  }
+  if (bullets.length > 320) bullets.splice(0, bullets.length - 320);
+  muzzle = .07;
+  if (!muted && n) sndShoot();
+}
+
+// A zombie that reaches the squad takes one soldier with it. The army is the health bar.
+// The pair cancels out — the zombie is gone too — so the hit reads as a trade, not a leak.
+function clash(x) { clashes.push({ x, t: .42 }); }
+function eaten(z) {
+  z.dead = true;
+  army = tradeAtLine(army, 1);
+  score = armyPoints(army);
+  clash(z.x);
+  burst(z.x, LINE_Y, P.tomato, 22, 260);
+  burst(z.x, LINE_Y - 6, P.lanternHi, 8, 130);
+  pop('-1', z.x + (z.x < px ? -18 : 18), LINE_Y - 72, P.tomato, 20);
+  pop(T('同归于尽', 'BOTH DOWN'), z.x, LINE_Y - 98, P.tomato, 10);
+  shake = reduced ? 0 : 4;
+  flash = .18;
+  sndBite(); buzz(20);
+  // Announce sparingly: a buzz per casualty would flood the screen reader.
+  if (army <= 3 || army % 5 === 0) say(T(`同归于尽，剩 ${army} 人`, `Both down — ${army} left`));
+  if (!army) { bankScore(); end(false, T(`第 ${level + 1} 关，小队被吃光了`, `Level ${level + 1} — the squad is gone`)); }
+}
+
+/* ---------- update ---------- */
+function update(dt) {
+  if (phase !== 'marching' && phase !== 'battle') return;
+  elapsed += dt;
+  muzzle = Math.max(0, muzzle - dt);
+  fireTimer -= dt;
+  if (fireTimer <= 0) { fireVolley(); fireTimer = battle ? .12 : fireInterval(); }
+
+  if (!battle) {
+    for (const g of gates) {
+      g.y += SPEED * dt;
+      if (!g.done && g.y >= HIT_Y) {
+        g.done = true;
+        openQuestion(g, px < 180 ? 0 : 1);
+        return;
+      }
+    }
+    spawnTimer -= dt;
+    if (spawnTimer <= 0) {
+      const passed = gates.filter(g => g.done).length;
+      spawnBurst(passed);
+      const ratio = Math.min(1, army / 26);
+      spawnTimer = Math.max(.4, (1.15 - passed * .05) * (1.3 - ratio * .4) * LEVELS[level].gap * .72);
+    }
+    if (battleReady(gates.every(g => g.done), gates[gates.length - 1].y)) {
+      const L = LEVELS[level];
+      battle = true; battleClock = 0;
+      originalArmy = army;
+      hordeQuota = Math.max(10, Math.round(army * 1.2 * L.horde));
+      hordeSpawned = 0;
+      enemies = hordeQuota; targetEnemy = hordeQuota;
+      spawnTimer = 0;
+      pop(T('丧尸潮来了！', 'THE HORDE!'), 180, 300, P.tomato, 26);
+      tone(300, .3, 'sawtooth', .05); noise(.5, .08, 180, .7);
+    }
+  } else {
+    battleClock += dt;
+    // The finale is a real horde, not an attrition roll: keep feeding zombies until the
+    // quota is spent, and win by clearing every one that made it onto the road.
+    const L = LEVELS[level];
+    spawnTimer -= dt;
+    if (spawnTimer <= 0 && hordeSpawned < hordeQuota) {
+      const left = hordeQuota - hordeSpawned;
+      const wave = Math.min(4, Math.max(1, Math.round(army / 14)));
+      for (let i = 0; i < Math.min(wave, left); i++) {
+        const r = Math.random();
+        const bq = level === 0 ? 0 : .1 + (level - 1) * .02, gq = L.gun, br = .15;
+        const type = r < bq ? 'bucket' : r < bq + gq ? 'shooter'
+          : r < bq + gq + br ? 'brute' : r < bq + gq + br + .3 ? 'runner' : 'walker';
+        if (spawnZombie(type, -20 - Math.random() * 70, hordeX(), undefined, 1.6 * L.hp)) hordeSpawned++;
+      }
+      spawnTimer = .55 * L.gap;
+    }
+    enemies = Math.max(0, hordeQuota - hordeSpawned) + zombies.filter(z => !z.dead).length;
+    if (!army) {
+      bankScore();
+      end(false, T('第 ' + (level + 1) + ' 关，小队被吃光了', `Level ${level + 1} — the squad is gone`));
+    } else if (hordeSpawned >= hordeQuota && enemies === 0) {
+      bankScore();
+      if (level >= LAST_LEVEL) end(true, T('七关全部通关，余兵 ', 'All seven levels cleared — survivors ') + army);
+      else {
+        nextBonus = Math.min(6, Math.floor(army / 6));
+        phase = 'clear'; modal = null; activePointer = null;
+        sndLevelClear();
+        live.textContent = T(`第 ${level + 1} 关完成`, `Level ${level + 1} cleared`);
+      }
+    }
+  }
+
+  // The squad centre is needed by the march loop below (steering) and by the shooters: same
+  // number, so the lane the horde walks into is the lane the guns are actually standing in.
+  const sq = squadSlots(Math.min(army, 84));
+  const cx = squadCenter(sq);
+  // The lane is measured off the actual formation, not off a formula: a two-man squad stands
+  // in a single file and can only shoot that file, so the horde has to be pulled onto it.
+
+  // zombies march straight down the road — they do not steer, drift or converge on the player.
+  // The only sideways motion is the 1.5px idle sway, and only once they have stopped at the line.
+  for (const z of zombies) {
+    if (z.y < z.limit) z.y += z.vy * dt; else z.sway += dt * 2;
+    z.hurt = Math.max(0, z.hurt - dt);
+  }
+
+  // Shooters stop at range and fire at the squad. Each bullet costs exactly one soldier, so
+  // this is the one threat the player can dodge: slide left or right and it hits the road.
+  for (const z of zombies) {
+    if (!z.gun || z.dead) continue;
+    z.flash = Math.max(0, z.flash - dt);
+    if (z.y < 70 || z.y > LINE_Y - 96) continue;       // too far, or already at the line
+    z.cd -= dt;
+    if (z.cd <= 0) {
+      z.cd = Math.max(2.2, 3.6 - level * .14) * (.85 + Math.random() * .3);
+      z.flash = .2;
+      // Aimed, not dropped: the bullet flies at where the squad stands *now*, so the only
+      // counter is to move after the shot. Straight-line flight time is the dodge window.
+      const spd = 185 + level * 6;
+      const flight = Math.max(.3, (LINE_Y - z.y) / spd);
+      foes.push({ x: z.x, y: z.y - 16, vx: (cx - z.x) / flight, vy: spd, dead: false });
+      sndFoeShot();
+    }
+  }
+  for (const b of foes) {
+    b.y += b.vy * dt; b.x += (b.vx || 0) * dt;
+    if (b.y < LINE_Y - 16) continue;
+    b.dead = true;
+    if (Math.abs(b.x - cx) < 27) {
+      // one bullet, one soldier — the army is the health bar, so this reads the same as a bite
+      army = tradeAtLine(army, 1); score = armyPoints(army);
+      pop('-1', b.x, LINE_Y - 44, P.tomato, 18);
+      burst(b.x, LINE_Y - 12, P.tomato, 10, 150);
+      clash(b.x);
+      shake = reduced ? 0 : 3; flash = .16; sndHurt();
+      if (!army) { bankScore(); end(false, T(`第 ${level + 1} 关，小队被打光了`, `Level ${level + 1} — shot to pieces`)); return; }
+    } else {
+      burst(b.x, LINE_Y - 6, '#8a7f9e', 6, 90);        // dodged: it hits the road behind
+    }
+  }
+  foes = foes.filter(b => !b.dead);
+
+  // bullets fly and damage
+  for (const b of bullets) { b.y += b.vy * dt; b.x += (b.vx || 0) * dt; }
+  for (const b of bullets) {
+    if (b.dead) continue;
+    for (const z of zombies) {
+      if (z.dead) continue;
+      const zt = ZTYPE[z.type] || ZTYPE.walker;
+      // 丧尸提速后子弹在它身上停留的帧数变少，所以命中盒按精灵实际体积（.72）算，
+      // 让"打中了"重新等于"画面上确实碰到了"。
+      const rx = zt.w * .72, ry = zt.h * .62;
+      if (Math.abs(b.x - z.x) < rx && Math.abs(b.y - z.y) < ry) {
+        b.dead = true;
+        // The bucket is a separate hit pool: bullets ring off the helmet until it is gone,
+        // then the body underneath starts taking damage. Sparks, not blood, on a helmet hit.
+        if (z.armor > 0) {
+          z.armor--; z.hurt = .12;
+          burst(b.x, b.y - 4, '#e8eef8', 4, 110);
+          if (z.armor === 0) {
+            sndBreak();
+            burst(z.x, z.y - zt.h * .82, '#c9d4e6', 12, 190);
+            pop(T('铁桶掉了', 'BUCKET OFF'), z.x, z.y - zt.h - 14, P.chalk, 11);
+            shake = reduced ? 0 : Math.max(shake, 2);
+          } else sndClang();
+          break;
+        }
+        z.hp -= 1;
+        z.hurt = .12;
+        sndHit();
+        burst(b.x, b.y - 4, '#d9f0a0', 4, 90);
+        if (z.hp <= 0) {
+          z.dead = true; kills++; levelKills++;
+          sndKill();
+          burst(z.x, z.y, '#8fd06a', z.big ? 22 : 12, z.big ? 240 : 170);
+          burst(z.x, z.y, P.tomato, 5, 120);
+          if (z.big) shake = reduced ? 0 : 3;
+        }
+        break;
+      }
+    }
+  }
+
+  // the line: any zombie that touches the squad trades one life for one soldier
+  if (phase === 'marching' || phase === 'battle') {
+    for (const z of zombies) {
+      if (!z.dead && lineBreached(z.y, LINE_Y)) {
+        eaten(z);
+        if (phase === 'lost') return;
+      }
+    }
+  }
+  zombies = zombies.filter(z => !z.dead && z.y < 620);
+  bullets = bullets.filter(b => !b.dead && b.y > 60);
+  for (const p of particles) { p.t -= dt; p.x += p.vx * dt; p.y += p.vy * dt; p.vy += 240 * dt; }
+  particles = particles.filter(p => p.t > 0);
+  for (const l of labels) { l.t -= dt; l.y -= dt * 46; }
+  labels = labels.filter(l => l.t > 0);
+  for (const k of clashes) k.t -= dt;
+  clashes = clashes.filter(k => k.t > 0);
+
+  if (shake > 0) shake = Math.max(0, shake - dt * 28);
+  if (flash > 0) flash = Math.max(0, flash - dt);
+}
+
+function tickModal(dt) {
+  if (!modal) return;
+  modal.shake = Math.max(0, modal.shake - dt * 2.2);
+  if (modal.state === 'correct') {
+    modal.hold -= dt;
+    if (modal.hold <= 0) {
+      const op = modal.op, now = army;
+      modal = null; phase = 'marching';
+      pop(`${op} → ${now}`, px, 430);
+      burst(px, 470, P.lantern, 18);
+      live.textContent = T(`人数变成 ${now}`, `Army is now ${now}`);
+    }
+  }
+}
+
+/* ---------- text & shapes ---------- */
+function numText(s, x, y, size = 20, color = P.chalk, align = 'center', ls = 0, halo = true) {
+  c.save();
+  c.font = numFont(size); c.textAlign = align; c.textBaseline = 'alphabetic';
+  if ('letterSpacing' in c) c.letterSpacing = ls + 'px';
+  if (halo) { c.lineJoin = 'round'; c.strokeStyle = 'rgba(16,12,32,.72)'; c.lineWidth = Math.max(2, size * .16); c.strokeText(s, x, y); }
+  c.fillStyle = color; c.fillText(s, x, y); c.restore();
+}
+function uiText(s, x, y, size = 12, color = P.ui, align = 'center', ls = 0, halo = true) {
+  c.save();
+  c.font = uiFont(size); c.textAlign = align; c.textBaseline = 'alphabetic';
+  if ('letterSpacing' in c) c.letterSpacing = ls + 'px';
+  if (halo) { c.lineJoin = 'round'; c.strokeStyle = 'rgba(16,12,32,.66)'; c.lineWidth = Math.max(2, size * .22); c.strokeText(s, x, y); }
+  c.fillStyle = color; c.fillText(s, x, y); c.restore();
+}
+function rrect(x, y, w, h, r, fill) {
+  c.beginPath(); c.roundRect(x, y, w, h, r); c.fillStyle = fill; c.fill();
+}
+function shadowOn(blur, dy = 4, col = 'rgba(10,7,24,.5)') { c.shadowColor = col; c.shadowBlur = blur; c.shadowOffsetY = dy; }
+function shadowOff() { c.shadowColor = 'transparent'; c.shadowBlur = 0; c.shadowOffsetY = 0; }
+// Paper edge: keeps the rectangle but roughens top and bottom with a small zigzag.
+function tornPaper(x, y, w, h, r, fill, teeth = 22, depth = 4) {
+  c.save(); shadowOn(22, 8, 'rgba(8,6,20,.55)');
+  c.beginPath();
+  c.moveTo(x + r, y);
+  const step = w / teeth;
+  for (let i = 0; i < teeth; i++) {
+    const t0 = x + i * step;
+    c.lineTo(t0 + step * .5, y - depth * (i % 2 ? 1 : .35));
+    c.lineTo(t0 + step, y);
+  }
+  c.lineTo(x + w - r, y); c.quadraticCurveTo(x + w, y, x + w, y + r);
+  c.lineTo(x + w, y + h - r); c.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+  for (let i = teeth; i > 0; i--) {
+    const t0 = x + i * step;
+    c.lineTo(t0 - step * .5, y + h + depth * (i % 2 ? 1 : .35));
+    c.lineTo(t0 - step, y + h);
+  }
+  c.quadraticCurveTo(x, y + h, x, y + h - r);
+  c.lineTo(x, y + r); c.quadraticCurveTo(x, y, x + r, y);
+  c.closePath(); c.fillStyle = fill; c.fill();
+  shadowOff(); c.restore();
+}
+
+/* ---------- world ---------- */
+const STARS = (() => {
+  let s = 7; const rnd = () => (s = (s * 16807) % 2147483647) / 2147483647;
+  return Array.from({ length: 42 }, () => ({ x: rnd() * W, y: rnd() * 190, r: rnd() < .8 ? 1 : 1.6, a: .25 + rnd() * .5 }));
+})();
+
+function drawWorld() {
+  // night sky
+  let g = c.createLinearGradient(0, 0, 0, 300);
+  g.addColorStop(0, '#12102a'); g.addColorStop(.55, '#1d1838'); g.addColorStop(1, '#241f42');
+  c.fillStyle = g; c.fillRect(0, 0, W, H);
+
+  for (const s of STARS) { c.globalAlpha = s.a; c.fillStyle = '#dfe4ff'; c.fillRect(s.x, s.y, s.r, s.r); }
+  c.globalAlpha = 1;
+
+  // horizon: tombstones and dead trees, one quiet silhouette layer
+  c.fillStyle = P.ink2;
+  for (let i = 0; i < 9; i++) {
+    const bx = 8 + i * 42 + ((i * 17) % 11), bh = 14 + (i * 7) % 12;
+    c.beginPath(); c.roundRect(bx, 196 - bh, 11, bh, 3); c.fill();
+  }
+  c.fillRect(0, 190, W, 8);
+
+  // road: a violet band, not a grey slab
+  g = c.createLinearGradient(ROAD_L, 0, ROAD_R, 0);
+  g.addColorStop(0, '#3a3360'); g.addColorStop(.5, '#453d6e'); g.addColorStop(1, '#3a3360');
+  c.fillStyle = g; c.fillRect(ROAD_L, 190, ROAD_R - ROAD_L, H - 190);
+  c.fillStyle = 'rgba(20,16,40,.45)';
+  c.fillRect(ROAD_L, 190, 5, H - 190); c.fillRect(ROAD_R - 5, 190, 5, H - 190);
+
+  // scrolling lane ticks
+  const off = (elapsed * SPEED) % 96;
+  for (let y = 190 - 96 + off; y < H; y += 96) {
+    c.fillStyle = 'rgba(214,208,255,.10)';
+    c.fillRect(ROAD_L + 16, y, 6, 26); c.fillRect(ROAD_R - 22, y + 62, 6, 26);
+    c.fillRect(ROAD_L + 4, y + 44, 3, 3); c.fillRect(ROAD_R - 7, y + 20, 3, 3);
+  }
+
+  // verge tufts
+  for (let i = 0; i < 7; i++) {
+    const yy = (i * 137 + elapsed * SPEED) % 720 - 40;
+    c.fillStyle = '#241f3d';
+    c.fillRect(16, yy, 3, 16); c.fillRect(12, yy + 5, 11, 2);
+    c.fillRect(343, yy + 48, 3, 16); c.fillRect(339, yy + 53, 11, 2);
+  }
+
+  // the warm pool the squad carries with it: the one warm light in a cold world
+  g = c.createRadialGradient(px, 512, 8, px, 512, 132);
+  g.addColorStop(0, 'rgba(255,194,92,.22)'); g.addColorStop(.55, 'rgba(255,194,92,.08)'); g.addColorStop(1, 'rgba(255,194,92,0)');
+  c.fillStyle = g; c.fillRect(px - 140, 370, 280, 268);
+}
+
+function drawHorde() {
+  // the road ends in a wall of standing dead: environmental storytelling, no label needed
+  const n = 9;
+  for (let i = 0; i < n; i++) {
+    const x = 74 + i * 26 + Math.sin(elapsed * 1.4 + i) * 2;
+    c.globalAlpha = .8;
+    c.drawImage(sprHorde, x - 12, 132 + (i % 3) * 4, 24, 30);
+  }
+  c.globalAlpha = 1;
+  if (battle && phase === 'battle') {
+    numText(enemies, 180, 190, 22, P.lantern, 'center', 0, true);
+    uiText(T('只丧尸', 'LEFT'), 180, 204, 9, P.uiDim, 'center', 1, true);
+  }
+}
+
+function drawGates() {
+  const near = gates.filter(g => !g.done && g.y > -120 && g.y < HIT_Y + 10).sort((a, b) => b.y - a.y);
+  // which side would the squad actually take right now
+  const chosen = near.length ? (px < 180 ? 0 : 1) : -1;
+
+  for (const g of near) {
+    const s = .8 + .2 * Math.min(1, Math.max(0, (g.y + 120) / 560));
+    c.save(); c.globalAlpha = .68 + .32 * Math.min(1, Math.max(0, (g.y + 120) / 560));
+    c.translate(180, g.y); c.scale(s, s);
+    g.ops.forEach((op, i) => {
+      const minus = op[0] === '−';
+      const cx = i === 0 ? -67 : 67, w = 120, h = 64, x = cx - w / 2, y = -32;
+      // paper banner: straight sides, soft corners, torn bottom edge
+      const teeth = 8, step = w / teeth, depth = 3;
+      c.save(); shadowOn(14, 6, 'rgba(8,6,20,.5)');
+      c.beginPath();
+      c.moveTo(x + 9, y); c.lineTo(x + w - 9, y);
+      c.quadraticCurveTo(x + w, y, x + w, y + 9);
+      c.lineTo(x + w, y + h);
+      for (let t = teeth; t > 0; t--) {
+        const t0 = x + t * step;
+        c.lineTo(t0 - step * .5, y + h + depth * (t % 2 ? 1 : .2));
+        c.lineTo(t0 - step, y + h);
+      }
+      c.lineTo(x, y + 9); c.quadraticCurveTo(x, y, x + 9, y);
+      c.closePath(); c.fillStyle = P.paper; c.fill(); shadowOff(); c.restore();
+      // accent band = the outcome's sign, the only saturated thing in the field
+      c.save(); c.beginPath(); c.roundRect(x, y, w, 6, [9, 9, 0, 0]); c.fillStyle = minus ? P.tomato : P.mint; c.fill(); c.restore();
+      numText(op, cx, y + 40, 30, P.ink, 'center', 0, false);
+      // countable dots: the "+n" made physical
+      const dots = Math.min(12, Number(op.replace(/[^0-9]/g, '')) || 0);
+      for (let d = 0; d < dots; d++) {
+        const row = Math.floor(d / 6), col = d % 6;
+        c.beginPath(); c.arc(cx - 15 + col * 6, y + 50 + row * 7, 1.8, 0, 7);
+        c.fillStyle = minus ? 'rgba(201,58,44,.6)' : 'rgba(31,143,96,.6)'; c.fill();
+      }
+      // selection chevron: shows the gate this squad would take
+      if (i === chosen && g.y > 120) {
+        c.beginPath(); c.moveTo(cx - 7, y + h + 7); c.lineTo(cx + 7, y + h + 7); c.lineTo(cx, y + h + 15);
+        c.closePath(); c.fillStyle = P.lantern; c.fill();
+      }
+    });
+    c.restore();
+  }
+}
+
+// Depth fog under the HUD: things coming down the road fade out before they reach the top,
+// so no paper banner ever slides behind the title and looks like clipped text.
+function drawTopFade() {
+  const g = c.createLinearGradient(0, 0, 0, 108);
+  g.addColorStop(0, 'rgba(18,16,42,1)');
+  g.addColorStop(.62, 'rgba(18,16,42,.92)');
+  g.addColorStop(1, 'rgba(18,16,42,0)');
+  c.fillStyle = g; c.fillRect(0, 0, W, 108);
+}
+
+// Enemy fire: a short red tracer with a hot head, drawn *over* the road so a shot in the
+// air is impossible to miss. The squad's own bolts are yellow and go up; these go down.
+function drawFoes() {
+  for (const b of foes) {
+    const tx = b.x - (b.vx || 0) * .034;
+    // a hot core inside a soft red halo: readable at a glance against the violet road
+    c.globalAlpha = .28; c.fillStyle = P.tomato;
+    c.beginPath(); c.arc(b.x, b.y, 7, 0, 7); c.fill(); c.globalAlpha = 1;
+    c.strokeStyle = 'rgba(255,106,90,.55)'; c.lineWidth = 4.5;
+    c.beginPath(); c.moveTo(tx, b.y - 17); c.lineTo(b.x, b.y + 2); c.stroke();
+    c.strokeStyle = P.tomato; c.lineWidth = 2.5;
+    c.beginPath(); c.moveTo(tx, b.y - 10); c.lineTo(b.x, b.y + 1); c.stroke();
+    c.fillStyle = '#ffe9c0';
+    c.beginPath(); c.arc(b.x, b.y, 2.6, 0, 7); c.fill();
+  }
+}
+
+function drawBullets() {
+  for (const b of bullets) {
+    const tx = b.x - (b.vx || 0) * .024;
+    c.strokeStyle = 'rgba(255,236,170,.32)'; c.lineWidth = 3;
+    c.beginPath(); c.moveTo(b.x, b.y - 13); c.lineTo(tx, b.y + 2); c.stroke();
+    c.strokeStyle = P.lanternHi; c.lineWidth = 2.5;
+    c.beginPath(); c.moveTo(b.x, b.y - 6); c.lineTo(tx, b.y + 1); c.stroke();
+  }
+}
+
+// The squad stands in a wedge: one soldier in front, then 2, 3, 4 ... and the back rows
+// flatten out at the width of the road. A rough triangle, not a strict one — it reads as
+// "a crowd" at a glance and keeps every soldier inside the lanes.
+const FORM = { dx: 12, dy: 8, rows: 6, apexY: 520 };
+// The squad's footprint IS its field of fire: the volley only covers the columns the soldiers
+// stand in, so the ranks are spaced <=26px apart — any wider and there are dead gaps between
+// neighbouring shots that a zombie can walk straight through.
+const FORM_MAX_DX = 26, FORM_MIN_DX = 12;
+function squadSlots(n) {
+  // The point faces the horde, the ranks open behind it. Row count grows with the army,
+  // then the rows widen instead of piling deeper, so the wedge never runs off the screen.
+  const rows = Math.max(1, Math.min(FORM.rows, Math.ceil(n / 8)));
+  const T = rows * (rows + 1) / 2;
+  const counts = [];
+  let used = 0;
+  for (let r = 0; r < rows; r++) {
+    const last = r === rows - 1;
+    const want = last ? n - used : Math.max(r + 1, Math.round(n * (r + 1) / T));
+    const count = Math.min(want, n - used);
+    if (count <= 0) break;
+    counts.push(count); used += count;
+  }
+  const widest = Math.max(1, ...counts);
+  const span = Math.min(ROAD_R - ROAD_L - 24, 44 + n * 2.4);
+  const dx = widest > 1 ? Math.max(FORM_MIN_DX, Math.min(FORM_MAX_DX, span / (widest - 1))) : FORM.dx;
+  const out = [];
+  counts.forEach((count, r) => {
+    const y = FORM.apexY + r * FORM.dy;
+    for (let i = 0; i < count; i++) out.push({ x: (i - (count - 1) / 2) * dx, y });
+  });
+  return out;
+}
+
+// A wide back rank must not spill off the road: when the player hugs one edge the whole
+// wedge slides inward by the minimum amount. Bullets and the counter use the same centre,
+// so what you see is where the guns are.
+function squadCenter(slots) {
+  let half = 0;
+  for (const s of slots) half = Math.max(half, Math.abs(s.x));
+  const lo = ROAD_L + 10 + half, hi = ROAD_R - 10 - half;
+  return hi >= lo ? Math.max(lo, Math.min(hi, px)) : px;
+}
+
+function drawSquad() {
+  // beyond ~84 bodies the wedge stops growing and the number carries the truth
+  const slots = squadSlots(Math.min(army, 84));
+  const cx = squadCenter(slots);
+  const dy = 0;
+  const size = army > 120 ? 13 : army > 40 ? 15 : 18;
+  for (let i = 0; i < slots.length; i++) {
+    const s = slots[i];
+    const x = Math.max(16, Math.min(344, cx + s.x));
+    const y = s.y + dy + (reduced ? 0 : Math.sin(elapsed * 9 + i * .7) * .9);
+    c.globalAlpha = .22; c.fillStyle = '#0d0a1c';
+    c.beginPath(); c.ellipse(x, y + 1, size * .32, 2.4, 0, 0, 7); c.fill();
+    c.globalAlpha = 1;
+    const sprS = z3d.get('soldier', 0, elapsed);
+    if (sprS) c.drawImage(sprS, x - size / 2, y - size, size, size * 1.3);
+    else c.drawImage(sprBlue, x - size / 2, y - size, size, size * 1.3);
+  }
+  if (muzzle > 0) {
+    c.fillStyle = 'rgba(255,226,150,.45)';
+    c.beginPath(); c.arc(cx, FORM.apexY - 10, 11, 0, 7); c.fill();
+    c.fillStyle = '#fffbe0'; c.beginPath(); c.arc(cx, FORM.apexY - 10, 5, 0, 7); c.fill();
+  }
+  // the number sits under the wedge, out of the road where the gates pass
+  if (phase === 'marching' || phase === 'battle' || phase === 'question') numText(army, cx, 578, 20, P.lantern, 'center', 0, true);
+}
+
+function drawZombies() {
+  for (const z of zombies) {
+    const sway = Math.sin(elapsed * 3 + z.sway) * 2;
+    const zt = ZTYPE[z.type] || ZTYPE.walker;
+    const base = z.type === 'runner' ? sprRunner : z.type === 'brute' ? sprBrute
+      : z.type === 'bucket' ? sprBucket : z.type === 'shooter' ? sprShooter : sprZombie;
+    const s = z.hurt > 0 ? sprZombieHurt : base;
+    const w = zt.w, h = zt.h;
+    c.fillStyle = 'rgba(12,9,26,.35)';
+    c.beginPath(); c.ellipse(z.x + sway, z.y + 1, w * .34, 2.6, 0, 0, 7); c.fill();
+    const spr3 = z3d.get(z.type, z.hurt > 0 ? 1 : 0, elapsed + z.sway);
+    if (spr3) c.drawImage(spr3, z.x - w / 2 + sway, z.y - h, w, h);
+    else c.drawImage(s, z.x - w / 2 + sway, z.y - h, w, h);
+    // the bucket: an upside-down pail with a rim and a handle, drawn over the head.
+    // Once it is shot off (armor 0) the plain zombie underneath is what remains.
+    // (Baked 3D bucket sprites already carry the helmet, so only the pixel path re-draws it.)
+    if (z.type === 'bucket' && z.armor > 0 && !spr3) {
+      const bw = w * .94, bh = h * .42;
+      drawPail(z.x + sway, z.y - h - 1.5, bw, bh);
+      // damage: the pail darkens as it soaks hits, so armour is readable at a glance
+      const wear = 1 - z.armor / Math.max(1, z.maxArmor);
+      if (wear > 0) { c.fillStyle = `rgba(40,30,26,${wear * .35})`; c.fillRect(z.x + sway - bw / 2, z.y - h - 1.5, bw, bh); }
+    }
+    // the shooter's rifle points down the road; the glint tells you a shot is coming
+    if (z.type === 'shooter') {
+      const gx = z.x + sway;
+      c.fillStyle = '#22202f'; c.fillRect(gx - 1.5, z.y - h * .72, 3, h * .52);
+      c.fillStyle = '#71768f'; c.fillRect(gx - 2.5, z.y - h * .74, 5, 3.5);
+      if (z.flash > 0) {
+        c.fillStyle = '#ffd25c';
+        c.beginPath(); c.arc(gx, z.y - h * .2, 4.5, 0, 7); c.fill();
+        c.globalAlpha = .45; c.beginPath(); c.arc(gx, z.y - h * .2, 8, 0, 7); c.fill(); c.globalAlpha = 1;
+      } else if (z.cd < .45) {
+        c.globalAlpha = .55 + .45 * Math.sin(elapsed * 22);
+        c.fillStyle = P.tomato;
+        c.beginPath(); c.arc(gx, z.y - h * .22, 2.2, 0, 7); c.fill();
+        c.globalAlpha = 1;
+      }
+    }
+    if (z.armor > 0) {
+      for (let i = 0; i < z.armor; i++) {
+        c.fillStyle = '#cfd9e8';
+        c.fillRect(z.x - z.armor * 3 + i * 6, z.y - h - 8, 4, 2.5);
+      }
+    } else if (z.hp < (z.maxHp || 3)) {
+      for (let i = 0; i < z.hp; i++) {
+        c.fillStyle = P.tomato;
+        c.fillRect(z.x - 8 + i * 6, z.y - h - 5, 4, 2.5);
+      }
+    }
+  }
+}
+
+// The line the squad is defending; it turns red the moment a zombie gets close.
+function drawLine() {
+  // On the title the dashed line is just clutter behind the music chip: the menu owns the
+  // screen, the line belongs to the run.
+  if (phase === 'ready') return;
+  const danger = zombies.some(z => !z.dead && z.y > LINE_Y - 120);
+  c.save();
+  c.strokeStyle = danger ? P.tomato : 'rgba(255,194,92,.42)';
+  c.lineWidth = danger ? 3 : 2;
+  c.setLineDash([8, 8]);
+  c.lineDashOffset = danger ? -elapsed * 26 : 0;
+  c.beginPath(); c.moveTo(ROAD_L + 3, LINE_Y); c.lineTo(ROAD_R - 3, LINE_Y); c.stroke();
+  c.restore();
+  if (phase === 'marching' || phase === 'battle') uiText(T('防线', 'LINE'), 20, LINE_Y + 4, 9, danger ? P.tomato : 'rgba(255,214,134,.7)', 'left', 1);
+  if (danger) {
+    const a = reduced ? 1 : .55 + .45 * Math.sin(elapsed * 9);
+    c.globalAlpha = a;
+    uiText(T('小心！', 'WATCH OUT'), 180, 122, 13, P.tomato, 'center', 2);
+    c.globalAlpha = 1;
+  }
+}
+
+function drawHud() {
+  uiText(META.zh, 20, 30, 17, P.chalk, 'left', 1.6);
+  // hand-drawn underline: the logotype's one flourish
+  c.strokeStyle = P.lantern; c.lineWidth = 2; c.lineCap = 'round';
+  c.beginPath(); c.moveTo(20, 37);
+  c.quadraticCurveTo(74, 41, 128, 36.5); c.stroke();
+
+  // 8 gate pips: progress reads as structure, not as "3/8"
+  const passed = gates.filter(g => g.done).length;
+  for (let i = 0; i < 8; i++) {
+    const on = i < passed, next = i === passed;
+    rrect(20 + i * 15, 48, 12, 4, 2, on ? P.mint : next ? P.lantern : 'rgba(233,227,245,.18)');
+  }
+  // which of the seven levels this is: the pips above track the gates inside a level
+  uiText(T(`第 ${level + 1} / ${LEVELS.length} 关`, `LEVEL ${level + 1} / ${LEVELS.length}`),
+    20, 68, 11, level === LAST_LEVEL ? P.tomato : P.ui, 'left', 1.2);
+
+  // army = icon + number, no label needed
+  const armyCol = army <= 3 ? P.tomato : P.chalk;
+  const shopS = z3d.get('soldier', 0, elapsed);
+  if (shopS) c.drawImage(shopS, 296, 42, 15, 19);
+  else c.drawImage(sprBlue, 296, 42, 15, 19);
+  numText(army, 342, 61, 24, armyCol, 'right', 0, true);
+
+  // sound sticker button
+  const soundPress = performance.now() - (btnPress.sound || 0) < 130;
+  c.save(); c.translate(BTN_SOUND.x, BTN_SOUND.y + (soundPress ? 1.5 : 0));
+  c.beginPath(); c.arc(0, 0, BTN_SOUND.r, 0, 7);
+  c.fillStyle = muted ? 'rgba(27,24,48,.55)' : 'rgba(27,24,48,.78)'; c.fill();
+  c.strokeStyle = muted ? 'rgba(185,178,208,.45)' : P.lantern; c.lineWidth = 1.5; c.stroke();
+  c.fillStyle = muted ? P.uiDim : P.lantern;
+  c.beginPath(); c.moveTo(-7, -3); c.lineTo(-3.5, -3); c.lineTo(0.5, -7); c.lineTo(0.5, 7); c.lineTo(-3.5, 3); c.lineTo(-7, 3); c.closePath(); c.fill();
+  if (muted) {
+    c.strokeStyle = P.tomato; c.lineWidth = 2;
+    c.beginPath(); c.moveTo(-9, -9); c.lineTo(9, 9); c.stroke();
+  } else {
+    c.strokeStyle = P.lantern; c.lineWidth = 1.5;
+    c.beginPath(); c.arc(2, 0, 5, -1.1, 1.1); c.stroke();
+    c.beginPath(); c.arc(2, 0, 8.5, -1.1, 1.1); c.stroke();
+  }
+  c.restore();
+}
+
+function drawTutorial() {
+  if (!(phase === 'marching' && elapsed < 3.4)) return;
+  const a = Math.min(1, (3.4 - elapsed) / .8);
+  c.globalAlpha = a;
+  // With straight-up fire this is the one thing a new player must learn in the first second.
+  uiText(T('站到丧尸正下方才打得中', 'Line up under them — shots go straight up'), 180, 602, 12, P.chalk, 'center', .5);
+  if (!reduced) {
+    const x = px + Math.sin(performance.now() / 320) * 26;
+    c.fillStyle = P.lantern; c.globalAlpha = a * .9;
+    c.beginPath(); c.arc(x, 622, 5, 0, 7); c.fill();
+    c.globalAlpha = a * .28;
+    c.beginPath(); c.arc(px - 26, 622, 4, 0, 7); c.fill();
+    c.beginPath(); c.arc(px + 26, 622, 4, 0, 7); c.fill();
+  }
+  c.globalAlpha = 1;
+}
+
+/* ---------- question sheet ---------- */
+function drawModal() {
+  rect(0, 0, W, H, P.veil);
+  const shakeX = modal.shake ? (Math.random() - .5) * modal.shake * 8 : 0;
+  const ok = modal.state === 'correct';
+  c.save(); c.translate(shakeX, 0);
+
+  tornPaper(SHEET.x, SHEET.y, SHEET.w, SHEET.h, 16, P.paper);
+  if (ok) { c.strokeStyle = 'rgba(62,196,139,.75)'; c.lineWidth = 3; c.strokeRect(SHEET.x + 4, SHEET.y + 4, SHEET.w - 8, SHEET.h - 8); }
+
+  // the sum on one line, then a big blank to fill — the shape of a worksheet
+  const size = 40, prefix = `${modal.q.a} ${modal.q.op} ${modal.q.b} =`;
+  numText(prefix, 180, 170, size, P.ink, 'center', 1, false);
+
+  // the blank is the brightest surface on the sheet: nothing else competes with it
+  const boxW = 122, boxH = 66, boxX = 180 - boxW / 2, boxY = 188;
+  rrect(boxX, boxY, boxW, boxH, 12, ok ? '#e9f8f0' : '#ffffff');
+  c.save();
+  c.strokeStyle = ok ? P.mint : '#a4937a'; c.lineWidth = 2.5;
+  c.setLineDash([8, 6]); c.lineDashOffset = 0;
+  c.beginPath(); c.roundRect(boxX + 1.25, boxY + 1.25, boxW - 2.5, boxH - 2.5, 11); c.stroke();
+  c.restore();
+
+  const val = modal.input || '';
+  if (!val && modal.state === 'ask') numText('?', 180, boxY + 46, 40, '#d9cdb6', 'center', 0, false);
+  numText(val, 180, boxY + 46, 40, ok ? P.mintDeep : P.ink, 'center', 0, false);
+  if (!val && modal.state === 'ask' && (reduced || (performance.now() % 1000) < 560)) {
+    c.fillStyle = P.lantern; c.fillRect(180 - boxW / 2 + 14, boxY + 17, 3, 32);
+  }
+
+  // one helper line, in plain words
+  const msgY = 282;
+  if (ok) uiText(T('答对啦，队伍出发', 'Correct — move out'), 180, msgY, 14, P.mintDeep, 'center', .5, false);
+  else if (modal.msg) uiText(modal.msg, 180, msgY, 14, modal.wrong >= 2 ? P.tomatoDeep : '#8a6a3a', 'center', 0, false);
+  else uiText(T('算出得数，再按确定', 'Work it out, then OK'), 180, msgY, 12, '#9c8f7b', 'center', 0, false);
+
+  // keypad: sticker caps with a real shadow, so pressing them means something
+  // once the answer is in, the pad steps back — the sum and the confirmation are the point
+  if (ok) c.globalAlpha = .42;
+  for (const k of KEYS) {
+    const pressed = performance.now() - (keyPress[k.label] || 0) < 120;
+    const okKey = k.label === '确定', clr = k.label === '清除';
+    const lift = pressed ? 3 : 0;
+    rrect(k.x, k.y + 4, k.w, k.h, 14, okKey ? '#2ea276' : '#d8cbb4');
+    rrect(k.x, k.y + lift, k.w, k.h - (pressed ? 3 : 0), 14, okKey ? (pressed ? '#37b884' : P.mint) : (pressed ? '#efe4cf' : '#fffaf0'));
+    if (clr) uiText(k.label, k.x + k.w / 2, k.y + k.h / 2 + 6, 17, '#4a4136', 'center', 1, false);
+    else if (okKey) uiText(k.label, k.x + k.w / 2, k.y + k.h / 2 + 7, 17, '#0d3b2a', 'center', 2, false);
+    else numText(k.label, k.x + k.w / 2, k.y + k.h / 2 + 11, 30, P.ink, 'center', 0, false);
+  }
+  c.globalAlpha = 1;
+  c.restore();
+}
+
+/* ---------- ready / result ---------- */
+function drawReady() {
+  const now = performance.now();
+  c.fillStyle = 'rgba(14,11,28,.62)'; c.fillRect(0, 0, W, H);
+
+  // ① 顶栏：他们已经在门口。这一排不是装饰——它给海报一个上边框，把原来那条
+  // "死掉的空白"变成"敌人已经站在门外"。
+  for (let i = 0; i < 10; i++) {
+    const x = 46 + i * 30 + Math.sin(now / 900 + i) * 1.5;
+    c.globalAlpha = .62 + .1 * Math.sin(now / 700 + i * .8);
+    c.drawImage(sprHorde, x - 14, 76 + (i % 3) * 3, 28, 35);
+  }
+  c.globalAlpha = 1;
+  uiText(T('他们已经在门口', 'THEY ARE ALREADY AT THE GATE'), 180, 128, 10, 'rgba(255,194,92,.62)', 'center', 2.4);
+
+  // ② 标题锁：标题 / 一行判定 / 一行规则。规则原来占两行 11.5px 灰字，读起来是一串
+  // 居中文字；压成一行用 · 分句，少一次视线跳转，也少一个字号档位。
+  uiText(META.zh, 180, 182, 36, P.chalk, 'center', 3);
+  c.strokeStyle = P.lantern; c.lineWidth = 3; c.lineCap = 'round';
+  c.beginPath(); c.moveTo(50, 196); c.quadraticCurveTo(180, 209, 310, 194); c.stroke();
+  uiText(T('人数就是生命', 'Your squad is your health'), 180, 228, 18, P.lantern, 'center', 1.5);
+  uiText(T('撞线同归于尽 · 归零就结束 · 远处会开枪', 'Trade one-for-one · Zero ends it · Some shoot'),
+    180, 250, 12, P.ui, 'center', .3);
+
+  // ③ 敌人名录：四栏 + 细竖分隔线，不再是四个居中标签。每栏底下画血格（铁桶多一行
+  // 装甲格）——"几发子弹能打倒"直接用图形说，比再加一句说明文字更省、更好读。
+  const roster = [
+    { spr: sprZombie,  w: 20, h: 26, label: T('普通', 'WALKER'),  hp: 2, armor: 0 },
+    { spr: sprBucket,  w: 21, h: 27, label: T('铁桶', 'BUCKET'),  hp: 3, armor: 5, pail: true },
+    { spr: sprBrute,   w: 26, h: 32, label: T('大块头', 'BRUTE'), hp: 6, armor: 0 },
+    { spr: sprShooter, w: 21, h: 28, label: T('射手', 'SHOOTER'), hp: 4, armor: 0, gun: true },
+  ];
+  const foot = 316, pw = 4, ph = 3, pgap = 2;
+  const rowW = n => n * pw + (n - 1) * pgap;
+  roster.forEach((r, i) => {
+    const x = 57 + i * 82;
+    if (i) { c.fillStyle = 'rgba(185,178,208,.10)'; c.fillRect(x - 41, 284, 1, 68); }
+    c.fillStyle = 'rgba(12,9,26,.35)';
+    c.beginPath(); c.ellipse(x, foot + 1, r.w * .34, 2.2, 0, 0, 7); c.fill();
+    const rt = i === 0 ? 'walker' : i === 1 ? 'bucket' : i === 2 ? 'brute' : 'shooter';
+    const rs = z3d.get(rt, 0, elapsed);
+    if (rs) c.drawImage(rs, x - r.w / 2, foot - r.h, r.w, r.h);
+    else c.drawImage(r.spr, x - r.w / 2, foot - r.h, r.w, r.h);
+    if (r.pail && !rs) drawPail(x, foot - r.h - 1, r.w * .94, r.h * .42);
+    if (r.gun && !rs) { c.fillStyle = '#22202f'; c.fillRect(x - 1, foot - r.h * .72, 2, r.h * .5); }
+    uiText(r.label, x, foot + 20, 12, P.ui, 'center', .6);
+    const py = foot + 32;                 // one HP baseline for all four columns
+    if (r.armor) {                        // 铁桶：装甲格横在上方，两条命画得出来
+      const aw = rowW(r.armor);
+      for (let k = 0; k < r.armor; k++) { c.fillStyle = '#8fa0b6'; c.fillRect(x - aw / 2 + k * (pw + pgap), py - 6, pw, ph); }
+    }
+    const hw = rowW(r.hp);
+    for (let k = 0; k < r.hp; k++) { c.fillStyle = P.lantern; c.fillRect(x - hw / 2 + k * (pw + pgap), py, pw, ph); }
+    if (r.gun) { c.fillStyle = P.tomato; c.fillRect(x + 20, py, 6, 2); c.fillRect(x + 17, py + .5, 2, 1); }
+  });
+
+  // ④ 唯一的动作。没点中它只让按钮亮一下，不会误开局。
+  const pressed = now - (btnPress.start || 0) < 140;
+  if (!pressed && now - (btnPress.miss || 0) < 900) {
+    const k = reduced ? 1 : Math.abs(Math.sin((now - btnPress.miss) / 170));
+    c.save();
+    c.globalAlpha = .18 + .4 * k;
+    c.strokeStyle = P.lanternHi; c.lineWidth = 3;
+    c.beginPath(); c.roundRect(BTN_START.x - 5, BTN_START.y - 5, BTN_START.w + 10, BTN_START.h + 10, 22); c.stroke();
+    c.restore();
+  }
+  rrect(BTN_START.x, BTN_START.y + 6, BTN_START.w, BTN_START.h, 18, '#1a6d4c');
+  rrect(BTN_START.x, BTN_START.y + (pressed ? 4 : 0), BTN_START.w, BTN_START.h - (pressed ? 4 : 0), 18, pressed ? '#35b782' : P.mint);
+  uiText(BTN_START.label, BTN_START.x + BTN_START.w / 2, BTN_START.y + BTN_START.h / 2 + (pressed ? 9 : 6), 24, '#08301f', 'center', 2, false);
+
+  // The music control is always on screen, in every state: silent, playing, muted. A page
+  // that is quiet with no visible control reads as "broken", which is exactly the bug report
+  // this replaced. Tapping it unlocks the context (first tap) or toggles the music.
+  {
+    const down = now - (btnPress.music || 0) < 140;
+    const on = audioRunning() && musicOn && !muted;
+    const col = on ? P.mint : P.lantern;
+    const label = !audioRunning() ? T('♪ 开启音乐', '♪ TURN ON MUSIC')
+      : muted || !musicOn ? T('♪ 音乐 关', '♪ MUSIC OFF')
+      : T('♪ 音乐 开', '♪ MUSIC ON');
+    c.globalAlpha = on ? 1 : (reduced ? 1 : .82 + .18 * Math.sin(now / 380));
+    const dy = down ? 2 : 0;
+    rrect(BTN_MUSIC.x, BTN_MUSIC.y + dy, BTN_MUSIC.w, BTN_MUSIC.h - dy, 19, 'rgba(20,17,38,.86)');
+    c.save();
+    c.strokeStyle = col; c.lineWidth = 1.6;
+    c.beginPath(); c.roundRect(BTN_MUSIC.x + .8, BTN_MUSIC.y + .8 + dy, BTN_MUSIC.w - 1.6, BTN_MUSIC.h - 1.6 - dy, 18.5); c.stroke();
+    c.restore();
+    uiText(label, BTN_MUSIC.x + BTN_MUSIC.w / 2, BTN_MUSIC.y + BTN_MUSIC.h / 2 + 4 + dy, 12, col, 'center', 1);
+    c.globalAlpha = 1;
+  }
+
+  // ⑤ 地面 + 你自己的小队：底部不再是一个空面板，而是海报的下边框。上面是尸群、
+  // 下面是你带的五个人，中间才是"要不要出发"。
+  const ground = c.createLinearGradient(0, 486, 0, H);
+  ground.addColorStop(0, 'rgba(10,8,22,0)'); ground.addColorStop(1, 'rgba(10,8,22,.62)');
+  c.fillStyle = ground; c.fillRect(0, 486, W, H - 486);
+  const gy = 548;
+  c.strokeStyle = 'rgba(255,194,92,.14)'; c.lineWidth = 1;
+  c.beginPath(); c.moveTo(58, gy + 1.5); c.lineTo(302, gy + 1.5); c.stroke();
+  for (let i = 0; i < START_ARMY; i++) {
+    const x = 180 + (i - (START_ARMY - 1) / 2) * 26;
+    const bob = reduced ? 0 : Math.sin(now / 520 + i * .7) * 1.2;
+    c.fillStyle = 'rgba(8,6,20,.4)';
+    c.beginPath(); c.ellipse(x, gy + 1, 7.5, 2, 0, 0, 7); c.fill();
+    c.drawImage(sprBlue, x - 9, gy - 23 + bob, 18, 23);
+  }
+  uiText(T(`你带的 ${START_ARMY} 个人`, `YOUR ${START_ARMY} MEN`), 180, 568, 10, 'rgba(185,178,208,.5)', 'center', 1.6);
+
+  // footer: closes the poster at the bottom
+  uiText(T(`${LEVELS.length} 关 · 4 种丧尸 · 一关比一关凶`, `${LEVELS.length} levels · 4 zombie types`),
+    180, 610, 10, 'rgba(185,178,208,.55)', 'center', 1.5);
+
+  // sound stays reachable before the run starts
+  drawSoundOnly();
+}
+
+// Between levels: the world is cleared, so the card is the only thing that matters.
+// Shows what the next level adds, because "harder" is useless unless it is specific.
+// Between levels: the world is cleared, so the card is the only thing that matters.
+// Same frame, same header, same row grid, same action slot as the result card, so the eye
+// never has to re-find anything. Shows what the next level adds, because "harder" is
+// useless unless it is specific.
+function drawClear() {
+  c.fillStyle = 'rgba(12,10,26,.82)'; c.fillRect(0, 0, W, H);
+  tornPaper(CARD.x, CARD.y, CARD.w, CARD.h, 18, P.paper);
+  cardHeader(T(`第 ${level + 1} 关 完成`, `LEVEL ${level + 1} CLEAR`),
+    T('守住了，下一关更难一点', 'Held the line. The next one is worse.'), P.ink, P.mint);
+
+  uiText(T('余兵', 'SURVIVORS'), 180, 240, 10, '#9c8f7b', 'center', 2, false);
+  numText(army, 180, 300, 50, P.mintDeep, 'center', 0, false);
+
+  const next = LEVELS[level + 1];
+  cardRows([
+    [T('下一关', 'NEXT'), T(`第 ${level + 2} 关 · ${next.army + nextBonus} 人`, `Level ${level + 2} · ${next.army + nextBonus} men`)],
+    [T('援军', 'REINFORCEMENTS'), `+${nextBonus}`],
+    [T('丧尸血量', 'ZOMBIE HP'), `+${Math.round((next.hp / LEVELS[level].hp - 1) * 100)}%`],
+    [T('铁桶 / 射手', 'BUCKET / GUN'), `${Math.round(next.bucket * 100)}% / ${Math.round(next.gun * 100)}%`],
+    [T('本关击杀', 'KILLS THIS LEVEL'), `${levelKills}`],
+  ]);
+  cardButton(BTN_NEXT, btnPress.next);
+}
+
+// The two end-of-level cards share this skeleton: a 26px title, one line of plain language,
+// a thin rule, then a grid of label/value rows and the action at the bottom.
+function cardHeader(title, sub, col, ruleCol) {
+  uiText(title, 180, 166, 26, col, 'center', 2, false);
+  c.strokeStyle = ruleCol; c.lineWidth = 3; c.lineCap = 'round';
+  c.beginPath(); c.moveTo(120, 178); c.lineTo(240, 178); c.stroke();
+  uiText(sub, 180, 204, 11, '#8a7c66', 'center', 0, false);
+}
+function cardRows(rows) {
+  rows.forEach(([k, v], i) => {
+    const y = 344 + i * 33;
+    if (i) { c.strokeStyle = 'rgba(0,0,0,.06)'; c.lineWidth = 1; c.beginPath(); c.moveTo(52, y - 23); c.lineTo(308, y - 23); c.stroke(); }
+    uiText(k, 52, y, 11, '#8a7c66', 'left', 1, false);
+    uiText(v, 308, y, 13, P.ink, 'right', .5, false);
+  });
+}
+function cardButton(btn, pressAt) {
+  const pressed = performance.now() - (pressAt || 0) < 140;
+  rrect(btn.x, btn.y + 5, btn.w, btn.h, 16, '#1a6d4c');
+  rrect(btn.x, btn.y + (pressed ? 4 : 0), btn.w, btn.h - (pressed ? 4 : 0), 16, pressed ? '#35b782' : P.mint);
+  uiText(btn.label, btn.x + btn.w / 2, btn.y + btn.h / 2 + (pressed ? 9 : 5), 20, '#08301f', 'center', 2, false);
+}
+
+function drawSoundOnly() {
+  c.save(); c.translate(BTN_SOUND.x, BTN_SOUND.y);
+  c.beginPath(); c.arc(0, 0, BTN_SOUND.r, 0, 7); c.fillStyle = 'rgba(27,24,48,.8)'; c.fill();
+  c.strokeStyle = muted ? 'rgba(185,178,208,.45)' : P.lantern; c.lineWidth = 1.5; c.stroke();
+  c.fillStyle = muted ? P.uiDim : P.lantern;
+  c.beginPath(); c.moveTo(-7, -3); c.lineTo(-3.5, -3); c.lineTo(0.5, -7); c.lineTo(0.5, 7); c.lineTo(-3.5, 3); c.lineTo(-7, 3); c.closePath(); c.fill();
+  if (muted) { c.strokeStyle = P.tomato; c.lineWidth = 2; c.beginPath(); c.moveTo(-9, -9); c.lineTo(9, 9); c.stroke(); }
+  c.restore();
+}
+
+function drawResult() {
+  c.fillStyle = 'rgba(12,10,26,.9)'; c.fillRect(0, 0, W, H);
+  const win = phase === 'won';
+  tornPaper(CARD.x, CARD.y, CARD.w, CARD.h, 18, P.paper);
+  cardHeader(win ? T('挑战成功', 'SUCCESS') : T('挑战结束', 'RUN OVER'), result, P.ink,
+    win ? P.mint : P.tomato);
+
+  uiText(T('总分', 'TOTAL'), 180, 240, 10, '#9c8f7b', 'center', 2, false);
+  // On cream paper the lantern yellow was the lowest-contrast thing on screen; a deep
+  // amber keeps the "reward" colour and is actually readable.
+  numText(score, 180, 300, 50, win ? '#a2630c' : '#8a7c66', 'center', 0, false);
+
+  cardRows([
+    [T('到达关卡', 'LEVEL'), `${level + 1} / ${LEVELS.length}`],
+    [T('答对', 'CORRECT'), `${right} / ${asked}`],
+    [T('击杀', 'KILLS'), `${kills}`],
+    [T('剩余人数', 'SURVIVORS'), `${army}`],
+    [T('用时', 'TIME'), `${elapsed.toFixed(0)}s`],
+  ]);
+  cardButton(BTN_AGAIN, btnPress.again);
+}
+
+/* ---------- frame ---------- */
+const rect = (x, y, w, h, col) => { c.fillStyle = col; c.fillRect(x, y, w, h); };
+
+function draw() {
+  // Result owns the screen: painting the road underneath only produced ghosts behind the paper.
+  if (phase === 'won' || phase === 'lost') {
+    c.fillStyle = P.ink; c.fillRect(0, 0, W, H);
+    for (const s of STARS) { c.globalAlpha = s.a * .45; c.fillStyle = '#dfe4ff'; c.fillRect(s.x, s.y, s.r, s.r); }
+    c.globalAlpha = 1;
+    drawResult();
+    if (flash > 0) { c.globalAlpha = Math.min(.3, flash * 1.6); c.fillStyle = P.tomato; c.fillRect(0, 0, W, H); c.globalAlpha = 1; }
+    return;
+  }
+  // A cleared level owns the screen too: the card is the reward, the road behind it is noise.
+  if (phase === 'clear') {
+    c.fillStyle = P.ink; c.fillRect(0, 0, W, H);
+    for (const s of STARS) { c.globalAlpha = s.a * .5; c.fillStyle = '#dfe4ff'; c.fillRect(s.x, s.y, s.r, s.r); }
+    c.globalAlpha = 1;
+    drawClear();
+    return;
+  }
+  drawWorld();
+  if (phase !== 'ready') drawHorde();   // the title draws its own, brighter row
+  drawZombies();
+  if (!battle) drawGates();
+  drawBullets();
+  drawFoes();
+  drawTopFade();
+  drawLine();
+  // On the title the squad is part of the poster, drawn at the bottom by drawReady(); the
+  // run's squad at the defence line would just show through the veil as a ghost.
+  if (phase !== 'ready') drawSquad();
+  // The question sheet covers the road: skip the transient world layer under it, both
+  // because it is invisible behind the veil and because overlapping text is a false alarm
+  // for the layout audit.
+  if (!modal) {
+  // trade marker: two rings and a cross where the soldier and the zombie cancel out
+  for (const k of clashes) {
+    const a = Math.max(0, k.t / .42), grow = 1 - a;
+    c.globalAlpha = a;
+    c.strokeStyle = P.tomato; c.lineWidth = 3;
+    c.beginPath(); c.arc(k.x, LINE_Y - 8, 8 + grow * 30, 0, 7); c.stroke();
+    c.strokeStyle = P.lanternHi; c.lineWidth = 2;
+    c.beginPath(); c.arc(k.x, LINE_Y - 8, 4 + grow * 15, 0, 7); c.stroke();
+    const s = 5 + grow * 11;
+    c.strokeStyle = 'rgba(255,106,90,.9)'; c.lineWidth = 2.5; c.lineCap = 'round';
+    c.beginPath();
+    c.moveTo(k.x - s, LINE_Y - 8 - s); c.lineTo(k.x + s, LINE_Y - 8 + s);
+    c.moveTo(k.x + s, LINE_Y - 8 - s); c.lineTo(k.x - s, LINE_Y - 8 + s);
+    c.stroke();
+  }
+  c.globalAlpha = 1;
+  for (const p of particles) { c.globalAlpha = Math.max(0, p.t / .6); c.fillStyle = p.color; c.beginPath(); c.arc(p.x, p.y, 2, 0, 7); c.fill(); }
+  c.globalAlpha = 1;
+  for (const l of labels) numText(l.text, l.x, l.y, l.size, l.color, 'center', 0, true);
+  }
+  if (phase === 'marching' || phase === 'battle') drawHud();
+  drawTutorial();
+
+  if (phase === 'ready') drawReady();
+  if (modal) drawModal();
+  if (flash > 0) { c.globalAlpha = Math.min(.3, flash * 1.6); rect(0, 0, W, H, P.tomato); c.globalAlpha = 1; }
+}
+
+/* ---------- loop ---------- */
+function frame(ms) {
+  const dt = document.hidden ? 0 : Math.min(.033, Math.max(0, (ms - last) / 1000 || 0));
+  last = ms;
+  update(dt);
+  if (modal) tickModal(dt);
+
+  c.setTransform(canvas.width / W, 0, 0, canvas.height / H, 0, 0);
+  c.save();
+  if (shake > 0) { c.translate((Math.random() - .5) * shake, (Math.random() - .5) * shake); }
+  draw();
+  c.restore();
+  requestAnimationFrame(frame);
+}
+
+/* ---------- input ---------- */
+function fit() {
+  const d = Math.min(devicePixelRatio || 1, 2), r = canvas.getBoundingClientRect();
+  canvas.width = Math.round(r.width * d);
+  canvas.height = Math.round(r.height * d);
+  c.imageSmoothingEnabled = false;
+}
+const pointer = e => {
+  const r = canvas.getBoundingClientRect();
+  return { x: (e.clientX - r.left) * W / r.width, y: (e.clientY - r.top) * H / r.height };
+};
+const inRect = (p, b) => p.x >= b.x && p.x <= b.x + b.w && p.y >= b.y && p.y <= b.y + b.h;
+// round buttons use their tap radius, not their drawn radius: the speaker is 28px wide but
+// 44px tappable, which is the difference between "works" and "keeps missing".
+const inCircle = (p, b) => (p.x - b.x) ** 2 + (p.y - b.y) ** 2 <= (b.hit || b.r) * (b.hit || b.r);
+const inRectPad = (p, b, pad = 0) => p.x >= b.x - pad && p.x <= b.x + b.w + pad
+  && p.y >= b.y - pad && p.y <= b.y + b.h + pad;
+// Haptics: silent no-op where unsupported (desktop, iOS Safari).
+function buzz(ms) { try { if (navigator.vibrate) navigator.vibrate(ms); } catch {} }
+function say(text) { live.textContent = text; }
+
+// The road is already crawling: the first frame must read as a horde, not an empty lane.
+function seedHorde() {
+  // Five soldiers, six zombies on level 1: enough to look like a horde, never enough to
+  // drown them. Each later level seeds a couple more, and from level 2 a bucket can be
+  // among them so the new type shows up early rather than only in the finale.
+  const n = 6 + level * 2;
+  for (let i = 0; i < n; i++) {
+    const r = Math.random();
+    const type = level >= 1 && r < .12 ? 'bucket' : i % 5 === 0 ? 'runner' : 'walker';
+    // Seeded zombies start high on the road: the first gate arrives at ~7s, and a seed
+    // dropped near the line would cost a soldier before the player has answered anything.
+    spawnZombie(type, -220 + Math.random() * 230, hordeX(), undefined, LEVELS[level].hp);
+  }
+}
+const audioRunning = () => !!audio && audio.state === 'running';
+// The one true unlock: create/resume the context, then start the loop once it is running.
+function unlockAudio() {
+  wake();
+  startMusic();
+  setTimeout(() => { if (audioRunning()) sndUi(); }, 140);
+}
+function startRun() {
+  init(); elapsed = 0;
+  startLevel(0);
+  live.textContent = T('开始', 'Started');
+  wake(); startMusic();
+}
+
+canvas.addEventListener('pointerdown', e => {
+  e.preventDefault();
+  wake();
+  canvas.focus({ preventScroll: true });
+  const p = pointer(e);
+
+  if (inCircle(p, BTN_SOUND)) {
+    btnPress.sound = performance.now();
+    // While the context is still locked the button means "turn the sound on", not "mute".
+    if (!audioRunning()) { unlockAudio(); return; }
+    muted = !muted;
+    if (muted) stopMusic(); else { wake(); tone(880, .06); }
+    return;
+  }
+  if (phase === 'ready' && inRectPad(p, BTN_MUSIC, 6)) {
+    btnPress.music = performance.now();
+    if (!audioRunning()) unlockAudio();
+    else {
+      muted = !muted;
+      if (muted) stopMusic(); else { wake(); startMusic(); tone(880, .06); }
+    }
+    return;
+  }
+  if (phase === 'ready') {
+    // Every tap on the poster wakes the music, but only the green button launches the run.
+    // It used to be "anywhere after the first tap", which meant reading the roster could
+    // start a game; a miss now just pulses the button instead.
+    unlockAudio();
+    if (inRect(p, BTN_START)) { btnPress.start = performance.now(); buzz(8); startRun(); }
+    else { btnPress.miss = performance.now(); buzz(6); say(T('点绿色按钮出发', 'Tap START to launch')); }
+    return;
+  }
+  if (phase === 'clear') {
+    // Anywhere on the card continues — the whole screen is the button here.
+    btnPress.next = performance.now(); buzz(10);
+    startLevel(level + 1, nextBonus);
+    return;
+  }
+  if (phase === 'question' && modal) {
+    for (const k of KEYS) {
+      if (inRect(p, k)) { keyPress[k.label] = performance.now(); tapKey(k.label); return; }
+    }
+    return;
+  }
+  if (phase === 'won' || phase === 'lost') {
+    if (inRectPad(p, BTN_AGAIN, 10)) { btnPress.again = performance.now(); buzz(10); startRun(); }
+    return;
+  }
+  if (activePointer !== null) return;
+  activePointer = e.pointerId;
+  try { canvas.setPointerCapture(e.pointerId); } catch {}
+  px = Math.max(ROAD_L + 20, Math.min(ROAD_R - 20, p.x));
+});
+
+canvas.addEventListener('pointermove', e => {
+  if (e.pointerId !== activePointer) return;
+  if (phase !== 'marching' && phase !== 'battle') return;
+  px = Math.max(ROAD_L + 20, Math.min(ROAD_R - 20, pointer(e).x));
+});
+for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture'])
+  canvas.addEventListener(ev, e => { if (e.pointerId === activePointer) activePointer = null; });
+
+// desktop parity: the keypad is not the only way to answer
+const advance = () => {
+  if (phase === 'clear') { startLevel(level + 1, nextBonus); return true; }
+  if (phase === 'ready' || phase === 'won' || phase === 'lost') { startRun(); return true; }
+  return false;
+};
+addEventListener('keydown', e => {
+  if (e.key >= '0' && e.key <= '9') { if (modal && modal.state === 'ask') { keyPress[e.key] = performance.now(); tapKey(e.key); } else advance(); }
+  else if (e.key === 'Backspace') { if (modal && modal.state === 'ask') { modal.input = modal.input.slice(0, -1); modal.msg = ''; } }
+  else if (e.key === 'Enter') { if (modal && modal.state === 'ask') submitAnswer(); else advance(); }
+  else if (e.key === ' ') advance();
+});
+
+// Insurance: some webviews swallow the very first pointerdown while they are still
+// settling. pointerup/click/keydown are equally valid gestures and cost nothing to retry.
+for (const evName of ['pointerup', 'click', 'keydown'])
+  addEventListener(evName, () => { if (!audioRunning()) wake(); }, { passive: true });
+
+addEventListener('resize', fit);
+
+/* ---------- OpenGame hooks ---------- */
+const omState = () => ({
+  phase, running: phase === 'marching' || phase === 'battle', tick: Math.round(elapsed * 60), score,
+  elapsed: Number(elapsed.toFixed(2)), muted, army, enemies, targetEnemy, kills, asked, right,
+  level, levelCount: LEVELS.length, levelKills, startArmy: levelStartArmy, nextBonus,
+  gatesPassed: gates.filter(g => g.done).length, battle, selfId: 'player-1',
+  gates: gates.map(g => ({ y: Math.round(g.y), ops: g.ops, done: g.done })),
+  zombies: zombies.filter(z => !z.dead).length, bullets: bullets.length,
+  bulletList: bullets.map(b => ({ x: Math.round(b.x), y: Math.round(b.y), dead: !!b.dead })),
+  buckets: zombies.filter(z => !z.dead && z.type === 'bucket').length,
+  shooters: zombies.filter(z => !z.dead && z.type === 'shooter').length,
+  foeBullets: foes.length,
+  foeList: foes.map(b => ({ x: Math.round(b.x), y: Math.round(b.y) })),
+  nearestZombie: zombies.filter(z => !z.dead).reduce((m, z) => Math.max(m, z.y), 0),
+  zombieList: zombies.filter(z => !z.dead).map(z => ({ id: z.id, x: Math.round(z.x), y: Math.round(z.y), hp: z.hp, maxHp: z.maxHp, armor: z.armor, type: z.type })),
+  lineY: LINE_Y,
+  squadX: squadCenter(squadSlots(Math.min(army, 84))),
+  question: modal ? { text: modal.q.text, answer: modal.q.answer, input: modal.input, state: modal.state } : null,
+});
+window.__omGame = {
+  getState: omState, state: omState,
+  start: () => { if (phase === 'ready') startLevel(0); },
+  restart: () => { init(); startLevel(0); },
+  nextLevel: () => { if (phase === 'clear') startLevel(level + 1, nextBonus); },
+  // QA only: drop a zombie of a given type on the road for screenshots / hit-pool tests
+  spawn: (type, x = 180, y = 320, hpMult = 1) => spawnZombie(type, y, x, undefined, hpMult),
+  clearZombies: () => { zombies = []; foes = []; },
+  runSelfTests,
+  keys: KEYS,
+  answer: n => { if (modal && modal.state === 'ask') { modal.input = String(n); submitAnswer(); } },
+  fx: () => ({ clashes: clashes.length, particles: particles.length, labels: labels.map(l => l.text) }),
+  audioInfo: () => ({ ctx: audio ? audio.state : null, muted, musicOn, musicVol: musicBus ? musicBus.gain.value : 0 }),
+  z3d: () => ({ ready: z3d.ready, failed: z3d.failed, sprites: Object.keys(z3d.sprites).length }),
+  step: dt => { update(dt); if (modal) tickModal(dt); },
+  aim: x => { if (phase === 'marching' || phase === 'battle') px = Math.max(ROAD_L + 20, Math.min(ROAD_R - 20, x)); },
+  render: () => {
+    c.setTransform(canvas.width / W, 0, 0, canvas.height / H, 0, 0);
+    c.save();
+    if (shake > 0) c.translate((Math.random() - .5) * shake, (Math.random() - .5) * shake);
+    draw();
+    c.restore();
+  },
+};
+
+init(); fit();
+// Best effort autoplay: a returning visitor (or a permissive browser/webview) can have the
+// menu music from frame one. If it is blocked the context simply stays suspended and the
+// first tap — or the ♪ chip — unlocks it.
+try { wake(); } catch {}
+if (document.fonts && document.fonts.load) document.fonts.load('800 40px "Baloo 2"').catch(() => {});
+// Bake the 3D sprites in the background: the run starts on pixel sprites and upgrades
+// in place the moment the Draco model is decoded and rendered. Failure keeps the 2D look.
+z3d.load();
+requestAnimationFrame(frame);
+</script></body></html>
