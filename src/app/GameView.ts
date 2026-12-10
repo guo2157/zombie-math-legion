@@ -5,6 +5,8 @@ import { CameraManager } from '../engine/CameraManager';
 import { Lighting } from '../engine/Lighting';
 import { Environment } from '../engine/Environment';
 import { SquadView } from '../entities/Squad';
+import { ZombieView } from '../entities/ZombieView';
+import type { ZombieKind } from '../entities/ZombieVariants';
 import { AssetManager } from '../core/AssetManager';
 
 export interface ViewOptions {
@@ -26,6 +28,7 @@ export class GameView {
   readonly lighting: Lighting;
   readonly environment: Environment;
   readonly squad: SquadView;
+  readonly zombies: ZombieView;
   readonly assets: AssetManager;
 
   private readonly game: Game;
@@ -42,9 +45,10 @@ export class GameView {
     this.lighting = new Lighting();
     this.environment = new Environment();
     this.squad = new SquadView();
+    this.zombies = new ZombieView();
     this.assets = new AssetManager(this.renderer.gl, opts.base ?? './');
 
-    this.scene.levelRoot.add(this.environment.root, this.squad.group);
+    this.scene.levelRoot.add(this.environment.root, this.squad.group, this.zombies.group);
     this.scene.persistentRoot.add(this.lighting.root);
 
     this.dressVerge();
@@ -179,8 +183,35 @@ export class GameView {
     return { meshes, visible, inFrustum: this.renderer.stats().calls, names, halfWidth: this.camera.visibleHalfWidth() };
   }
 
+  /**
+   * Showcase: the five zombie silhouettes on one line ahead of the squad.
+   *
+   * The horde is not simulated yet (combat arrives with a later phase), so this exists to make
+   * the silhouette contract checkable in a browser now. It is driven from the debug facade and
+   * never from gameplay, so it cannot be mistaken for working combat.
+   */
+  showHorde(kinds?: readonly ZombieKind[]): number {
+    const s = this.game.state;
+    this.zombies.clear();
+    // No argument means "show the whole family"; an explicit list means "only these".
+    // An empty list is therefore a legitimate no-op returning 0, not a request for all five.
+    if (kinds === undefined) {
+      this.zombies.spawnRow(0, s.squadZ - 7);
+    } else if (kinds.length > 0) {
+      const spacing = 0.95;
+      const startX = -((kinds.length - 1) * spacing) / 2;
+      kinds.forEach((k, i) => this.zombies.spawn(k, startX + i * spacing, s.squadZ - 7));
+    }
+    return this.zombies.count;
+  }
+
+  clearHorde(): void {
+    this.zombies.clear();
+  }
+
   dispose(): void {
     this.squad.dispose();
+    this.zombies.dispose();
     this.environment.dispose();
     this.lighting.dispose();
     this.assets.dispose();

@@ -199,6 +199,9 @@ export interface DebugFacade {
   setLevel(index: number): void;
   setArmy(army: number): void;
   inspect(): ReturnType<GameView['inspect']>;
+  /** Debug only: put the five zombie silhouettes on one line. Returns how many were placed. */
+  showHorde(kinds?: readonly string[]): number;
+  clearHorde(): void;
   /**
    * Real on-screen size of a soldier, measured through the live projection matrix,
    * not from a formula: foot (y=0) and helmet top (y=2.5) are projected at the squad's
@@ -238,6 +241,8 @@ const facade: DebugFacade = {
   setLevel: (index) => game.startLevel(index),
   setArmy: (army) => game.debugSetArmy(army),
   inspect: () => view.inspect(),
+  showHorde: (kinds) => view.showHorde(kinds as Parameters<GameView['showHorde']>[0]),
+  clearHorde: () => view.clearHorde(),
   measure: (heightM = 2.5) => {
     const cam = view.camera.camera;
     const rect = canvas.getBoundingClientRect();
