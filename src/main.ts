@@ -9,6 +9,7 @@ import { LEVELS } from './game/levels';
 import { HUD } from './ui/HUD';
 import { QuestionPanel } from './ui/QuestionPanel';
 import { StartScreen } from './ui/StartScreen';
+import { ZombieCodex } from './ui/ZombieCodex';
 import { ResultPanel } from './ui/ResultPanel';
 import type { Snapshot } from './app/GameState';
 
@@ -23,6 +24,10 @@ const game = new Game({ levels: LEVELS });
 const view = new GameView({ canvas, game, base: './' });
 const hud = new HUD(hudEl, game);
 const startScreen = new StartScreen(startEl, () => startRun());
+// Thumbnails are rendered from the live models, so the codex can never drift from them.
+// Must run after StartScreen, which is what creates the mount point.
+const codexRoot = startEl.querySelector<HTMLElement>('[data-testid="codex-root"]');
+if (codexRoot) new ZombieCodex(codexRoot, view.renderer.gl);
 const resultPanel = new ResultPanel(
   resultEl,
   () => {
