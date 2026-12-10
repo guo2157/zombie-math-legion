@@ -9,7 +9,8 @@ import { SquadView } from '../entities/Squad';
 import { SoldierView, type SoldierState } from '../entities/SoldierView';
 import type { GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { ZombieView } from '../entities/ZombieView';
-import type { ZombieKind } from '../entities/ZombieVariants';
+import { ZombieRigView } from '../entities/ZombieRigView';
+import { ZOMBIE_SPECS, type ZombieKind } from '../entities/ZombieVariants';
 import { AssetManager } from '../core/AssetManager';
 
 export interface ViewOptions {
@@ -33,6 +34,8 @@ export class GameView {
   readonly squad: SquadView;
   readonly zombies: ZombieView;
   readonly assets: AssetManager;
+  /** Non-null once all five zombie GLBs are in; until then the procedural horde draws. */
+  private zombiesRig: ZombieRigView | null = null;
 
   private readonly game: Game;
   /** Non-null once the rigged GLB is in the graph; until then the placeholder squad draws. */
@@ -123,6 +126,8 @@ export class GameView {
       .catch((err: unknown) =>
         console.warn('[soldier] rigged squad unavailable, keeping placeholder', err),
       );
+    // The horde is the same idea: five GLBs, all-or-nothing, the procedural set stays on failure.
+    void this.attachZombies();
     for (const url of result.loaded) {
       const gltf = await this.assets.loadGLTF(url);
       if (url.includes('barrel')) this.placeProps(gltf.scene, 8, 0.9);
@@ -156,6 +161,34 @@ export class GameView {
     this.scene.levelRoot.add(soldier.group);
     // Hide the capsules only now that a real rig exists to take their place.
     this.squad.setVisible(false);
+  }
+
+  /**
+   * Load the five zombie GLBs and swap them in. All-or-nothing: one failed URL keeps the
+   * procedural horde, because a half-rigged showcase would compare rigged and placeholder
+   * silhouettes side by side and prove nothing.
+   */
+  private async attachZombies(): Promise<void> {
+    try {
+      const gltfs = {} as Record<ZombieKind, GLTF>;
+      await Promise.all(
+        ZOMBIE_SPECS.map(async (spec) => {
+          gltfs[spec.kind] = await this.assets.loadGLTF(
+            `./models/characters/zombies/${spec.kind}.glb`,
+          );
+        }),
+      );
+      const rig = new ZombieRigView(gltfs);
+      this.scene.levelRoot.add(rig.group);
+      this.zombiesRig = rig;
+    } catch (err: unknown) {
+      console.warn('[zombies] rigged horde unavailable, keeping placeholder', err);
+    }
+  }
+
+  /** Debug/probe access to the rigged horde; null while the procedural set is the only horde. */
+  hordeRig(): { count: number; thigh: number[] } | null {
+    return this.zombiesRig?.debugSample() ?? null;
   }
 
   /** Phase to clip. Combat clips land properly in Phase 4; these are the honest stand-ins. */
@@ -199,6 +232,8 @@ export class GameView {
       const animateDt = s.phase === 'question' || s.paused ? 0 : dt;
       this.soldier?.update(this.squad.slots, this.squad.centreM(s.squadX), s.squadZ, animateDt);
     }
+    // The showcase horde animates under the same freeze rule as the squad.
+    this.zombiesRig?.update(s.phase === 'question' || s.paused ? 0 : dt);
 
     this.renderer.gl.render(this.scene.scene, this.camera.camera);
   }
@@ -250,21 +285,26 @@ export class GameView {
    */
   showHorde(kinds?: readonly ZombieKind[]): number {
     const s = this.game.state;
+    // Both views are cleared so a rig that attached mid-showcase never leaves placeholder
+    // zombies standing next to rigged ones; whichever is live does the spawning.
     this.zombies.clear();
+    this.zombiesRig?.clear();
+    const view = this.zombiesRig ?? this.zombies;
     // No argument means "show the whole family"; an explicit list means "only these".
     // An empty list is therefore a legitimate no-op returning 0, not a request for all five.
     if (kinds === undefined) {
-      this.zombies.spawnRow(0, s.squadZ - 7);
+      view.spawnRow(0, s.squadZ - 7);
     } else if (kinds.length > 0) {
       const spacing = 0.95;
       const startX = -((kinds.length - 1) * spacing) / 2;
-      kinds.forEach((k, i) => this.zombies.spawn(k, startX + i * spacing, s.squadZ - 7));
+      kinds.forEach((k, i) => view.spawn(k, startX + i * spacing, s.squadZ - 7));
     }
-    return this.zombies.count;
+    return view.count;
   }
 
   clearHorde(): void {
     this.zombies.clear();
+    this.zombiesRig?.clear();
   }
 
   dispose(): void {
@@ -272,6 +312,8 @@ export class GameView {
     this.soldier = null;
     this.squad.dispose();
     this.zombies.dispose();
+    this.zombiesRig?.dispose();
+    this.zombiesRig = null;
     this.environment.dispose();
     this.lighting.dispose();
     this.assets.dispose();

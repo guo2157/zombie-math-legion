@@ -226,6 +226,12 @@ export interface DebugFacade {
    * it changing between calls is the cheap proof that the mixers run.
    */
   rig(): ReturnType<GameView['rig']>;
+  /**
+   * Rigged-horde probe. Null while the zombie GLBs have not loaded, which is also the signal
+   * that the procedural placeholder horde is still drawing. `thigh` is the first zombie's
+   * left-thigh quaternion: it changing between calls is the cheap proof the mixers run.
+   */
+  hordeRig(): ReturnType<GameView['hordeRig']>;
   ready(): boolean;
 }
 
@@ -271,6 +277,7 @@ const facade: DebugFacade = {
     };
   },
   rig: () => view.rig(),
+  hordeRig: () => view.hordeRig(),
   ready: () => view.stats().assets.failed === 0,
 };
 

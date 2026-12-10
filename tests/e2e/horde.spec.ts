@@ -1,4 +1,7 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
+
+/** The rigged-horde probe from the debug facade; null until all five GLBs have loaded. */
+const hordeRig = (page: Page) => page.evaluate(() => window.__game.hordeRig());
 
 /**
  * The zombie showcase must be reversible.
@@ -7,9 +10,10 @@ import { expect, test } from '@playwright/test';
  * marching, so gates and verge props leave the frustum behind it and the call count drifts
  * *downward* as often as up. A draw-call delta therefore proves nothing on its own.
  *
- * The stable signal is structural: count the meshes in the scene graph. Five variants are three
- * meshes each (skin, gear, outline), so the delta is exactly 15, no matter where the squad is.
- * Draw calls are still checked, but only as a loose ceiling rather than an equality.
+ * The stable signal is structural: count the meshes in the scene graph. The rigged horde is
+ * one SkinnedMesh per zombie (the procedural placeholder was three), so five variants are
+ * exactly +5 meshes, no matter where the squad is. Draw calls are still checked, but only as
+ * a loose ceiling rather than an equality.
  */
 test('the zombie showcase spawns five variants and releases them cleanly', async ({ page }) => {
   const errors: string[] = [];
@@ -23,6 +27,10 @@ test('the zombie showcase spawns five variants and releases them cleanly', async
   await page.getByTestId('start').click();
   await page.waitForTimeout(700);
 
+  // The rigged horde takes over once all five GLBs resolve; the mesh delta below assumes the
+  // rig (one SkinnedMesh each), so wait for it instead of racing the placeholder (three each).
+  await expect.poll(async () => (await hordeRig(page)) !== null, { timeout: 30_000 }).toBe(true);
+
   const meshes = (): Promise<number> => page.evaluate(() => window.__game.inspect().meshes);
   const calls = (): Promise<number> => page.evaluate(() => window.__game.stats().calls);
 
@@ -33,8 +41,8 @@ test('the zombie showcase spawns five variants and releases them cleanly', async
   expect(placed).toBe(5);
 
   const meshesWithHorde = await meshes();
-  // 5 variants x 3 meshes, exactly. This is independent of camera position.
-  expect(meshesWithHorde - meshesBefore).toBe(15);
+  // 5 variants x 1 SkinnedMesh each, exactly. This is independent of camera position.
+  expect(meshesWithHorde - meshesBefore).toBe(5);
 
   // Sanity: they are also actually being drawn, not merely present in the graph.
   const callsWithHorde = await calls();
@@ -47,9 +55,55 @@ test('the zombie showcase spawns five variants and releases them cleanly', async
 
   // An explicit list spawns only those, and an empty list is a no-op returning 0.
   expect(await page.evaluate(() => window.__game.showHorde(['brute']))).toBe(1);
-  expect(await meshes()).toBe(meshesBefore + 3);
+  expect(await meshes()).toBe(meshesBefore + 1);
   expect(await page.evaluate(() => window.__game.showHorde([]))).toBe(0);
   expect(await meshes()).toBe(meshesBefore);
 
   expect(errors).toEqual([]);
+});
+
+test.describe('rigged horde', () => {
+  test('the zombie GLBs replace the placeholder and their bones move', async ({ page }) => {
+    const errors: string[] = [];
+    page.on('console', (msg) => {
+      if (msg.type() === 'error') errors.push(msg.text());
+    });
+    page.on('pageerror', (err) => errors.push(String(err)));
+
+    await page.goto('/game.html?stats=1');
+    await expect(page.getByTestId('start')).toBeVisible();
+    await page.waitForFunction(() => window.__game !== undefined);
+    await page.getByTestId('start').click();
+
+    // Null until all five GLBs resolve; the procedural set is what draws until then.
+    await expect.poll(async () => (await hordeRig(page)) !== null, { timeout: 30_000 }).toBe(true);
+
+    await page.evaluate(() => window.__game.showHorde());
+    const first = await hordeRig(page);
+    if (first === null) throw new Error('rigged horde never attached');
+    expect(first.count).toBe(5);
+    expect(first.thigh).toHaveLength(4);
+
+    // Under swiftshader a single frame can take well over 200 ms, so poll for movement instead
+    // of comparing two fixed samples: the walk cycle must keep turning the thigh bone.
+    const started = first.thigh;
+    await expect
+      .poll(
+        async () => {
+          const now = await hordeRig(page);
+          if (now === null) return false;
+          return now.thigh.some((v, i) => Math.abs(v - started[i]) > 1e-4);
+        },
+        { timeout: 20_000, intervals: [200, 300, 500] },
+      )
+      .toBe(true);
+
+    // Clearing must stop the mixers, not just hide the meshes: the next showcase starts from
+    // a fresh rig, and a leaked mixer would keep animating an orphaned skeleton.
+    await page.evaluate(() => window.__game.clearHorde());
+    const cleared = await hordeRig(page);
+    expect(cleared?.count).toBe(0);
+
+    expect(errors, errors.join('\n')).toEqual([]);
+  });
 });

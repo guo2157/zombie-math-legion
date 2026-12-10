@@ -361,3 +361,67 @@ node scripts/measure-scale.mjs    # 三视口实测占屏比 + 截图，输出�
 2. hurt clip 尚未接战斗系统，目前只在 lost 相位播 death。
 3. 64 人乘独立 mixer 的 CPU 成本需真机验证。
 4. cap 参数 7 处定义 0 处读取，Phase 4 处理。
+
+# Phase 3 第 5 步：骨骼僵尸替换占位几何
+
+## 1. tools/blender-zombies.py（644 行，无头可复现）
+
+与 blender-soldier.py 同一契约：COLOR_0 顶点色（SKIN 0x7FAE6A / CLOTH 0x4A4458 / METAL 0x9AA4B2）、单 primitive、刚性单骨绑定、Draco 6 / 位置量化 14 / 法线 10。5 变体 × 13 骨骼（root/hips/spine/chest/head/双臂×2/双腿×2），共 27 个 clip：
+
+| 变体 | 身高 | 剪影要点 | clip 数 |
+|---|---|---|---|
+| walker | 2.30 m | 双臂前伸 | 5（idle/walk/attack/hurt/death） |
+| runner | 2.15 m | 前倾烘焙进骨骼（spine/chest/head 带 −Y 偏移） | 6（+run） |
+| brute | 3.17 m | 肩宽 0.68 m | 5 |
+| bucket | 2.42 m | 铁桶 tube(0.3,0.44)@head + 胸甲 | 5 |
+| shooter | 2.30 m | 步枪 0.95 m + 枪管 tube_forward + 背包 | 6（+shoot） |
+
+walk 36f@30fps=1.2s，右腿 0.72x 拖行（shamble）；步幅调参 walker 0.34 / runner 0.55 / brute 0.28 / bucket 0.32 / shooter 0.30；death 24f 前扑定格；brute attack ×1.3。
+
+**坐标契约（与士兵不同）**：Blender Z-up 面向 −Y → 导出 Y-up 面向 +Z，正是僵尸走向小队的方向，three.js 侧无需 PI 旋转。
+
+## 2. src/entities/ZombieRigView.ts
+
+保持 ZombieView 契约（spawn/spawnRow/clear/count/setVisible/dispose），GameView.showHorde 不需要知道哪个视图在画。结构差异：
+
+| 决策 | 原因 |
+|---|---|
+| 每僵尸 1 个 SkinnedMesh | 占位版是 3 mesh，五变体展示从 15 draw calls 降到 5 |
+| 每僵尸独立 AnimationMixer | 共享 mixer 会让全排重放同一份骨骼缓冲 |
+| rotY − PI 内部偏移 | GLB 已面向 +Z，契约的 rotY=PI 按 −Z 建模，偏移后仍面向小队 |
+| frustumCulled = false | 同士兵：绑定姿态包围球会误剔除行进中的肢体 |
+| walk 循环播放 | 展示行进中的僵尸；thigh 四元数变化是 mixer 运行的廉价证明 |
+
+## 3. GameView 接入
+
+- attachZombies：5 个 GLB all-or-nothing 加载，任一失败保留程序化僵尸——半骨骼半占位的对比毫无意义。
+- 渲染循环 zombiesRig.update(dt)，答题/暂停时 dt=0，与小队同冻结。
+- showHorde/clearHorde 双清两个视图，避免 rig 中途挂载时占位僵尸残留在骨骼僵尸旁边。
+- hordeRig() 探针暴露到 __game，供 e2e 验证。
+
+## 4. 测试调整
+
+| 文件 | 变更 |
+|---|---|
+| horde.spec.ts | meshes 增量 15→5（每僵尸 1 SkinnedMesh）；['brute']→+1；新增 rigged horde 守卫（thigh poll 变化 + clearHorde 后 count=0） |
+| soldier.spec.ts | 修复时序竞态：attach 与首次 update 是不同 tick，count 断言改 poll（与 setArmy(200) 后 poll=64 同模式） |
+
+## 5. 实测（本机 swiftshader，FPS 无效）
+
+| 项 | 结果 |
+|---|---|
+| GLB 二进制解析 | 5/5 通过：skins=1、joints=13、COLOR_0 齐全、tris 164–232（预算 3500）、动画清单与契约一致 |
+| GLB 体积 | 63,820–75,580 B（Draco 压缩比约 15:1） |
+| npm run typecheck | 0 error |
+| npx vitest run | 5 文件 / 37 用例 |
+| npm run e2e | 9 条全通过（horde 2 条 + soldier 1 条 + 其余 6 条） |
+
+## 6. 授权登记
+
+ASSETS_LICENSE.md 1.1 节补 6 行自建 GLB（soldier + 5 僵尸），来源标注 tools/blender-*.py 无头生成，附实测 sha256。
+
+## 7. 仍未完成
+
+1. attack/hurt/death clip 未接战斗系统（Phase 4）。
+2. 5 僵尸独立 mixer 的 CPU 成本需真机验证。
+3. cap 参数 7 处定义 0 处读取，Phase 4 处理。

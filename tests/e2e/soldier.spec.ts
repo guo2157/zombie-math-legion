@@ -28,8 +28,12 @@ test.describe('rigged squad', () => {
     // procedural capsules are what draws, so this poll is the actual swap point.
     await expect.poll(async () => (await rig(page)) !== null, { timeout: 30_000 }).toBe(true);
 
+    // Attach and the first `update()` are different ticks: the men stand up on the next
+    // rendered frame, so poll for the count instead of sampling once (same pattern as the
+    // setArmy(200) check below).
+    await expect.poll(async () => (await rigNow(page)).count, { timeout: 10_000 }).toBe(5);
+
     const first = await rigNow(page);
-    expect(first.count).toBe(5);
     expect(first.state).toBe('walk');
     expect(first.thigh).toHaveLength(4);
 

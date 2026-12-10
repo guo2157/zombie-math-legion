@@ -15,6 +15,12 @@
 |---|---|---|---|---|---|
 | public/models/props/barrel_01.glb | Poly Haven — Barrel 01 | Jorge Camacho | CC0 1.0 | 是 | 7595fb45b4b25d7f1f37e2c9b284ae2648bc0473b4c0584170c3e25e4e07a179 |
 | public/models/props/crate_01.glb | Poly Haven — Old Military Crate | Jack Mava | CC0 1.0 | 是 | d63b41205574d48cfffd56516fb4480805c791015146e4a352d3715b8e9ce0c9 |
+| public/models/characters/soldier.glb | 自建（tools/blender-soldier.py 无头生成） | 本项目 | 项目原创（随仓库许可） | 是 | 85b9e2d99d57f9fcfe826493d6e8abb73e00abc580a9e4384dcff64fd86fdb2d |
+| public/models/characters/zombies/walker.glb | 自建（tools/blender-zombies.py 无头生成） | 本项目 | 项目原创（随仓库许可） | 是 | 72b6d5512669a20455eedabe11d9835742e8e356b4e6a859dae66294b7053872 |
+| public/models/characters/zombies/runner.glb | 自建（tools/blender-zombies.py 无头生成） | 本项目 | 项目原创（随仓库许可） | 是 | 9a68830442f2aad8dba539f1c6545115d43f114e87c2556ced9850c6d1a37731 |
+| public/models/characters/zombies/brute.glb | 自建（tools/blender-zombies.py 无头生成） | 本项目 | 项目原创（随仓库许可） | 是 | 9b203b63311433773e0f62705d5f50a5be9af1921b62f08d1df8207e6f9faca9 |
+| public/models/characters/zombies/bucket.glb | 自建（tools/blender-zombies.py 无头生成） | 本项目 | 项目原创（随仓库许可） | 是 | 18b190780934d2804d5da0161b6889e24dc224e94629eb1c16db4cae77f06825 |
+| public/models/characters/zombies/shooter.glb | 自建（tools/blender-zombies.py 无头生成） | 本项目 | 项目原创（随仓库许可） | 是 | f74e2f5cc01f006161bfff7d8a641c3dcc5bce54cbe16178330f2537ca588403 |
 
 来源页面：https://polyhaven.com/a/Barrel_01 、https://polyhaven.com/a/old_military_crate
 CC0 1.0 全文：https://creativecommons.org/publicdomain/zero/1.0/legalcode
