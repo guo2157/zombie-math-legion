@@ -1,0 +1,73 @@
+@font-face {
+  font-family: 'Baloo 2';
+  src: url('../assets/fonts/baloo2-800.woff2') format('woff2');
+  font-weight: 600 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+:root {
+  /* tokens carried over from DESIGN.md: deep violet night, paper, one warm lantern */
+  --ink: #1b1830;
+  --ink-2: #241f3d;
+  --dusk: #332c56;
+  --paper: #fdf8ee;
+  --paper-shade: #e4d9c4;
+  --chalk: #eef0ea;
+  --ui: #b9b2d0;
+  --ui-dim: #8b83a8;
+  --lantern: #ffc25c;
+  --lantern-hi: #ffe6b4;
+  --mint: #3ec48b;
+  --mint-deep: #1f8f60;
+  --tomato: #ff6a5a;
+  --tomato-deep: #c93a2c;
+  --veil: rgba(14, 11, 28, 0.72);
+
+  --font-display: 'Baloo 2', 'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', sans-serif;
+  --font-ui: 'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', system-ui, sans-serif;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: #0e0c1d;
+  color: var(--chalk);
+  font-family: var(--font-ui);
+  -webkit-tap-highlight-color: transparent;
+  touch-action: none;
+}
+
+#app {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+button {
+  font-family: inherit;
+  cursor: pointer;
+}
+
+/* `hidden` must win over the panel layout rules below (display: grid). */
+[hidden] {
+  display: none !important;
+}

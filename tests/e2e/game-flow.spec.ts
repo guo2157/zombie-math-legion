@@ -1,0 +1,100 @@
+import { expect, test, type Page } from '@playwright/test';
+
+/** The debug facade the app exposes at `window.__game` (typed in src/main.ts). */
+const game = (page: Page) => page.evaluate(() => window.__game.state());
+const stats = (page: Page) => page.evaluate(() => window.__game.stats());
+
+test.describe('3D build boots', () => {
+  test('renders a WebGL scene with no console errors', async ({ page }) => {
+    const errors: string[] = [];
+    page.on('console', (msg) => {
+      if (msg.type() === 'error') errors.push(msg.text());
+    });
+    page.on('pageerror', (err) => errors.push(String(err)));
+
+    await page.goto('/game.html');
+    await expect(page.getByTestId('start')).toBeVisible();
+    await page.waitForFunction(() => window.__game !== undefined);
+
+    const started = await game(page);
+    expect(started.phase).toBe('ready');
+
+    await page.getByTestId('start').click();
+    await expect.poll(async () => (await game(page)).phase).toBe('marching');
+
+    // The scene must actually be drawing something.
+    await expect.poll(async () => (await stats(page)).calls, { timeout: 10_000 }).toBeGreaterThan(0);
+    const s = await stats(page);
+    expect(s.triangles).toBeGreaterThan(0);
+    expect(s.squad).toBe(5);
+
+    const canvasSize = await page.evaluate(() => {
+      const c = document.querySelector('canvas') as HTMLCanvasElement;
+      const rect = c.getBoundingClientRect();
+      return { bufferW: c.width, bufferH: c.height, cssW: rect.width, cssH: rect.height };
+    });
+    expect(canvasSize.bufferW).toBeGreaterThan(0);
+    // portrait stage is 9:16 (the same framing rule as the shipped build)
+    expect(canvasSize.cssH / canvasSize.cssW).toBeGreaterThan(1.7);
+    expect(canvasSize.cssH / canvasSize.cssW).toBeLessThan(1.85);
+    expect(errors, errors.join('\n')).toEqual([]);
+  });
+
+  test('moves the squad by dragging on the canvas', async ({ page }) => {
+    await page.goto('/game.html');
+    await page.getByTestId('start').click();
+    const before = (await game(page)).squadX;
+
+    const box = (await page.locator('canvas').boundingBox())!;
+    await page.mouse.move(box.x + box.width * 0.5, box.y + box.height * 0.75);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width * 0.8, box.y + box.height * 0.75, { steps: 6 });
+    await page.mouse.up();
+
+    await expect.poll(async () => (await game(page)).squadX).toBeGreaterThan(before);
+  });
+
+  test('answers a gate with the real keypad and the army changes', async ({ page }) => {
+    await page.goto('/game.html');
+    await page.getByTestId('start').click();
+
+    // Fast-forward the simulation to the first gate through the facade.
+    await page.evaluate(() => {
+      for (let i = 0; i < 900; i++) {
+        if (window.__game.state().phase === 'question') break;
+        window.__game.step(1 / 60);
+      }
+    });
+
+    const atGate = await game(page);
+    expect(atGate.phase).toBe('question');
+    expect(atGate.question).not.toBeNull();
+    await expect(page.getByTestId('sum')).toContainText('=');
+
+    const answer = String(atGate.question!.answer);
+    for (const digit of answer) await page.locator(`[data-key="${digit}"]`).click();
+    await page.locator('[data-key="确定"]').click();
+
+    await expect.poll(async () => (await game(page)).army).toBeGreaterThan(atGate.army);
+    await expect.poll(async () => (await game(page)).gatesDone).toBe(1);
+  });
+
+  test('pause stops marching and resume continues it', async ({ page }) => {
+    await page.goto('/game.html');
+    await page.getByTestId('start').click();
+    await page.evaluate(() => window.__game.pause());
+    const z1 = (await game(page)).walked;
+    await page.waitForTimeout(400);
+    const z2 = (await game(page)).walked;
+    expect(z2).toBe(z1);
+    await page.evaluate(() => window.__game.resume());
+    await expect.poll(async () => (await game(page)).walked).toBeGreaterThan(z2);
+  });
+
+  test('the legacy 2D build is still served and playable', async ({ page }) => {
+    await page.goto('/index.html');
+    await expect(page).toHaveTitle('丧尸数学军团');
+    const hasFacade = await page.evaluate(() => typeof (window as unknown as { __omGame?: unknown }).__omGame);
+    expect(hasFacade).toBe('object');
+  });
+});

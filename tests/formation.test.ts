@@ -1,0 +1,83 @@
+import { describe, expect, it } from 'vitest';
+import {
+  columnGap,
+  FORM,
+  rankSizes,
+  ROAD_L,
+  ROAD_R,
+  squadCenter,
+  squadHalfWidth,
+  squadSlots,
+} from '../src/game/rules/formation';
+
+/**
+ * Formation parity. The shipped build's real behaviour is `rows = min(6, ceil(n/8))` — note
+ * that `DESIGN.md` claims `ceil(√n)`, which is stale; the code (and these numbers) win.
+ */
+describe('rank sizes', () => {
+  it('grows ranks with head-count, then widens instead of deepening', () => {
+    expect(rankSizes(1)).toEqual([1]);
+    expect(rankSizes(6)).toEqual([6]);
+    expect(rankSizes(20)).toEqual([3, 7, 10]);
+    expect(rankSizes(84)).toEqual([4, 8, 12, 16, 20, 24]);
+    expect(rankSizes(120)).toHaveLength(FORM.rows);
+  });
+
+  it('sums back to the head-count for every size up to the render cap', () => {
+    for (let n = 1; n <= 84; n++) {
+      const sum = rankSizes(n).reduce((a, b) => a + b, 0);
+      expect(sum, `n=${n}`).toBe(n);
+    }
+  });
+});
+
+describe('slot geometry', () => {
+  it('produces exactly n slots in rank order', () => {
+    for (const n of [1, 5, 6, 20, 84]) {
+      const slots = squadSlots(n);
+      expect(slots).toHaveLength(n);
+      expect(slots[0]!.rank).toBe(0);
+      expect(slots[slots.length - 1]!.rank).toBe(rankSizes(n).length - 1);
+    }
+  });
+
+  it('keeps the column gap between 12 and 26 px so the volley has no dead gaps', () => {
+    for (let n = 1; n <= 84; n++) {
+      const counts = rankSizes(n);
+      const gap = columnGap(n, counts);
+      expect(gap).toBeGreaterThanOrEqual(FORM.minGapX);
+      expect(gap).toBeLessThanOrEqual(FORM.maxGapX);
+    }
+  });
+
+  it('sits ranks behind the apex on +y (legacy screen space)', () => {
+    const slots = squadSlots(20);
+    const ranks = [...new Set(slots.map((s) => s.rank))];
+    for (const r of ranks) expect(slots.find((s) => s.rank === r)!.y).toBe(FORM.apexY + r * FORM.rankGapY);
+  });
+});
+
+describe('lane clamping', () => {
+  it('slides the wedge inward when the player hugs an edge', () => {
+    const slots = squadSlots(20);
+    const half = squadHalfWidth(slots);
+    const left = squadCenter(slots, ROAD_L + 5);
+    const right = squadCenter(slots, ROAD_R - 5);
+    expect(left - half).toBeGreaterThanOrEqual(ROAD_L + 10 - 1e-9);
+    expect(right + half).toBeLessThanOrEqual(ROAD_R - 10 + 1e-9);
+  });
+
+  it('uses the requested centre when it fits', () => {
+    const slots = squadSlots(2);
+    expect(squadCenter(slots, 180)).toBe(180);
+  });
+
+  it('documents the shipped overflow at the 84-man cap (legacy parity, not a bug to "fix")', () => {
+    // 24-wide back rank × 12 px minimum gap = 276 px on a 274 px road: the shipped build
+    // overflows by ~1 px per side and `squadCenter` then falls back to the raw player x.
+    const slots = squadSlots(84);
+    const half = squadHalfWidth(slots);
+    expect(half * 2).toBeGreaterThan(ROAD_R - ROAD_L);
+    expect(squadCenter(slots, 100)).toBe(100);
+  });
+});
