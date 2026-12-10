@@ -1,0 +1,68 @@
+{
+  "report": [
+    {
+      "viewport": "390x844",
+      "viewHeightM": 11,
+      "aspect": 0.5625,
+      "soldier2_5m": {
+        "cssPx": 124.2,
+        "percent": 17.91
+      },
+      "zombie2_3m": {
+        "cssPx": 114.2,
+        "percent": 16.48
+      },
+      "brute3_17m": {
+        "cssPx": 157.4,
+        "percent": 22.71
+      },
+      "callMarching": 38,
+      "trisMarching": 29308,
+      "callAtGate": 73,
+      "trisAtGate": 50538
+    },
+    {
+      "viewport": "360x800",
+      "viewHeightM": 11,
+      "aspect": 0.5625,
+      "soldier2_5m": {
+        "cssPx": 114.6,
+        "percent": 17.91
+      },
+      "zombie2_3m": {
+        "cssPx": 105.5,
+        "percent": 16.48
+      },
+      "brute3_17m": {
+        "cssPx": 145.3,
+        "percent": 22.71
+      },
+      "callMarching": 38,
+      "trisMarching": 29308,
+      "callAtGate": 73,
+      "trisAtGate": 50538
+    },
+    {
+      "viewport": "1280x720",
+      "viewHeightM": 11,
+      "aspect": 1,
+      "soldier2_5m": {
+        "cssPx": 128.9,
+        "percent": 17.91
+      },
+      "zombie2_3m": {
+        "cssPx": 118.6,
+        "percent": 16.48
+      },
+      "brute3_17m": {
+        "cssPx": 163.5,
+        "percent": 22.71
+      },
+      "callMarching": 38,
+      "trisMarching": 29308,
+      "callAtGate": 73,
+      "trisAtGate": 50538
+    }
+  ],
+  "errors": []
+}

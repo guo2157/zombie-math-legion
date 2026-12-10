@@ -199,6 +199,19 @@ export interface DebugFacade {
   setLevel(index: number): void;
   setArmy(army: number): void;
   inspect(): ReturnType<GameView['inspect']>;
+  /**
+   * Real on-screen size of a soldier, measured through the live projection matrix,
+   * not from a formula: foot (y=0) and helmet top (y=2.5) are projected at the squad's
+   * current position and the NDC delta is turned into CSS pixels.
+   */
+  measure(heightM?: number): {
+    heightM: number;
+    cssPx: number;
+    viewportPx: number;
+    percent: number;
+    viewHeightM: number;
+    aspect: number;
+  };
   ready(): boolean;
 }
 
@@ -225,6 +238,22 @@ const facade: DebugFacade = {
   setLevel: (index) => game.startLevel(index),
   setArmy: (army) => game.debugSetArmy(army),
   inspect: () => view.inspect(),
+  measure: (heightM = 2.5) => {
+    const cam = view.camera.camera;
+    const rect = canvas.getBoundingClientRect();
+    const s = game.state;
+    const foot = new Vector3(s.squadX, 0, s.squadZ).project(cam);
+    const top = new Vector3(s.squadX, heightM, s.squadZ).project(cam);
+    const cssPx = Math.abs(top.y - foot.y) * 0.5 * rect.height;
+    return {
+      heightM,
+      cssPx,
+      viewportPx: rect.height,
+      percent: rect.height > 0 ? cssPx / rect.height : 0,
+      viewHeightM: cam.top - cam.bottom,
+      aspect: rect.height > 0 ? rect.width / rect.height : 0,
+    };
+  },
   ready: () => view.stats().assets.failed === 0,
 };
 

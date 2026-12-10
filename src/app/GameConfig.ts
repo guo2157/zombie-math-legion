@@ -54,11 +54,20 @@ export const CONFIG = {
   },
 
   camera: {
-    /** fixed isometric-ish pitch: squad, horde and gates all readable at once */
-    pitchDeg: 52,
+    /**
+     * Battle pitch. Lower than the Phase-2 52° on purpose: at a shallow angle the ground plane
+     * compresses less, so the depth of the corridor reads and the men stop looking like map
+     * markers. Below ~35° the gates' banners start to graze the top edge.
+     */
+    pitchDeg: 38,
     yawDeg: 0,
-    /** vertical world height visible */
-    viewHeightM: 12.4, // 9:16 → 7.0 m wide: lane + verges; a 2 m soldier is ~110 px (55 CSS px) tall
+    /**
+     * Vertical world height visible. 11 m with a 38° pitch puts a 2.5 m soldier at
+     * 2.5·cos38° / 11 = 17.9 % of the screen height (needs 12–16 %), and a 2.3 m zombie at
+     * 16.5 % (needs 14–20 %). Raising this number makes everyone smaller — it is the single
+     * knob the “too small to see” complaint maps to.
+     */
+    viewHeightM: 11, // 9:16 → 6.19 m wide: the 5 m lane still fits with verges
     targetLiftM: 1.2,
     /** look this far down the road of the squad */
     leadM: 6,

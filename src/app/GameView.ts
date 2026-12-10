@@ -89,12 +89,13 @@ export class GameView {
       const side = i % 2 === 0 ? -1 : 1;
       const z = -(10 + i * 6.5);
       const kind = i % 3 === 0 ? 'rock' : 'tree';
-      const x = side * (3.1 + ((i * 5) % 4) * 0.22);
+      // Half the visible width is 3.09 m at 38°, so anything past ~3.0 m is off-screen.
+      const x = side * (2.55 + ((i * 5) % 4) * 0.14);
       this.environment.addVerge(kind, x, z, 0.85 + ((i * 3) % 5) * 0.08, (i * 1.3) % 6.283);
     }
     for (let i = 0; i < 10; i++) {
       const side = i % 2 === 0 ? 1 : -1;
-      this.environment.addVerge('rock', side * (2.95 + ((i * 7) % 3) * 0.22), -(18 + i * 13), 0.6 + ((i * 11) % 4) * 0.1, i);
+      this.environment.addVerge('rock', side * (2.55 + ((i * 7) % 3) * 0.14), -(18 + i * 13), 0.6 + ((i * 11) % 4) * 0.1, i);
     }
   }
 
@@ -115,7 +116,7 @@ export class GameView {
     for (let i = 0; i < count; i++) {
       const side = i % 2 === 0 ? -1 : 1;
       const z = -(7 + offset + i * 12); // props sit ahead of the line (−z)
-      const x = side * (3.3 + ((i * 7) % 3) * 0.3);
+      const x = side * (2.62 + ((i * 7) % 3) * 0.12);
       this.environment.addProp(proto, x, z, scale * (0.9 + ((i * 5) % 4) * 0.06), (i * 1.7) % 6.283);
     }
   }

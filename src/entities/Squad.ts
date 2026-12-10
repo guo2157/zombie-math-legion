@@ -18,32 +18,58 @@ import { FORM, squadCenter, squadSlots, type Slot } from '../game/rules/formatio
 /**
  * The squad in the world.
  *
- * ⚠️ PLACEHOLDER GEOMETRY. Phase 3 swaps this for the rigged soldier GLB; the plan forbids
- * shipping capsules as the final characters. What is real here: two instanced draw calls, the
+ * PLACEHOLDER GEOMETRY. The next step swaps this for the rigged soldier GLB; the plan forbids
+ * shipping capsules as the final characters. What is real here: three instanced draw calls, the
  * formation slots from the shared rules module, and the legacy count/spacing semantics
  * (84 rendered, ranks behind the apex, centre clamped by `squadCenter`).
  *
- * A 1.6 m capsule is a pill at 40 px, so each soldier also gets a helmet block — enough to
- * read "these are men, not markers" until the real models land.
+ * Sizing follows docs/CAMERA_AND_SCALE_SPEC.md: feet at y = 0, helmet top at 2.5 m, and no
+ * dimension over 0.30 m wide. The 84-man wedge packs at 0.219 m, so a wider man turns the back
+ * ranks into one solid blue slab. A separate, lighter helmet block is what keeps the ranks
+ * readable until the rigged GLB lands.
  */
-/** torso + shoulders + head, merged: a human silhouette in ONE draw call per army. */
+
+/** Soldier silhouette in ONE draw call per army: legs, torso, shoulders, neck, head, rifle. */
 function soldierGeometry(): BufferGeometry {
-  // mergeGeometries requires a uniform index state: capsules/boxes are indexed, the
-  // icosahedron is not — de-index everything first or the merge silently returns null.
-  const torso = new CapsuleGeometry(0.15, 1.36, 4, 10).toNonIndexed();
-  torso.translate(0, 0.7, 0);
-  const shoulders = new BoxGeometry(0.34, 0.2, 0.26).toNonIndexed();
-  shoulders.translate(0, 1.46, 0);
-  const neck = new BoxGeometry(0.12, 0.12, 0.12).toNonIndexed();
-  neck.translate(0, 1.6, 0);
+  // mergeGeometries requires a uniform index state: capsules and boxes are indexed, the
+  // icosahedron is not, so de-index everything first or the merge silently returns null.
+  const parts: BufferGeometry[] = [];
+
+  // legs: 0 to 1.00 m, stance 0.26 m wide
+  for (const side of [-1, 1]) {
+    const leg = new BoxGeometry(0.105, 1.0, 0.13).toNonIndexed();
+    leg.translate(side * 0.075, 0.5, 0);
+    parts.push(leg);
+  }
+
+  // torso: capsule from the hips to the shoulders, 0.965 to 1.835 m
+  const torso = new CapsuleGeometry(0.135, 0.6, 4, 10).toNonIndexed();
+  torso.translate(0, 1.4, 0);
+  parts.push(torso);
+
+  // shoulders: the widest element at exactly 0.30 m, 1.72 to 1.88 m
+  const shoulders = new BoxGeometry(0.3, 0.16, 0.22).toNonIndexed();
+  shoulders.translate(0, 1.8, 0);
+  parts.push(shoulders);
+
+  // neck: 1.91 to 2.01 m
+  const neck = new BoxGeometry(0.1, 0.1, 0.1).toNonIndexed();
+  neck.translate(0, 1.96, 0);
+  parts.push(neck);
+
+  // head: 2.035 to 2.345 m; the helmet block on top brings the silhouette to 2.5 m
   const head = new IcosahedronGeometry(0.155, 1).toNonIndexed();
-  head.translate(0, 1.78, 0);
-  const merged = mergeGeometries([torso, shoulders, neck, head], false);
-  torso.dispose();
-  shoulders.dispose();
-  neck.dispose();
-  head.dispose();
-  return merged ?? new CapsuleGeometry(0.18, 1.6, 4, 10);
+  head.translate(0, 2.19, 0);
+  parts.push(head);
+
+  // rifle held down the lane (-z): the silhouette says this one shoots
+  const rifle = new BoxGeometry(0.06, 0.06, 0.5).toNonIndexed();
+  rifle.translate(0.17, 1.55, -0.22);
+  parts.push(rifle);
+
+  const merged = mergeGeometries(parts, false);
+  for (const part of parts) part.dispose();
+  return merged ?? new CapsuleGeometry(0.15, 2.2, 4, 10);
 }
 
 export class SquadView {
@@ -124,12 +150,10 @@ export class SquadView {
   update(army: number, squadXM: number, squadZM: number, elapsed: number): void {
     this.ensureSlots(army);
     if (this.slots.length === 0) return;
-
     const centre = this.centreM(squadXM);
-
     for (let i = 0; i < this.slots.length; i++) {
       const slot = this.slots[i]!;
-      // forward is −z, so ranks behind the apex sit at larger z
+      // forward is -z, so ranks behind the apex sit at larger z
       const z = squadZM + (slot.y - FORM.apexY) * PX_TO_M;
       const x = centre + slot.x * PX_TO_M;
       const bob = Math.sin(elapsed * 9 + i * 0.7) * 0.02;
@@ -140,12 +164,12 @@ export class SquadView {
       this.dummy.updateMatrix();
       this.bodies.setMatrixAt(i, this.dummy.matrix);
 
-      this.dummy.position.set(x, 1.82 + bob, z);
+      this.dummy.position.set(x, 2.42 + bob, z);
       this.dummy.updateMatrix();
       this.helmets.setMatrixAt(i, this.dummy.matrix);
 
       this.dummy.position.set(x, bob, z);
-      this.dummy.scale.setScalar(1.07);
+      this.dummy.scale.setScalar(1.04);
       this.dummy.updateMatrix();
       this.outline.setMatrixAt(i, this.dummy.matrix);
     }
