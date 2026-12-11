@@ -75,8 +75,12 @@ export const CONFIG = {
      */
     viewHeightM: 11, // 9:16 → 6.19 m wide: the 5 m lane still fits with verges
     targetLiftM: 1.2,
-    /** look this far down the road of the squad */
-    leadM: 6,
+    /**
+     * Look this far down the road of the squad. 6 m put the wedge on the bottom edge of the
+     * frame (92 % of the stage height) and left the middle third empty; 4.2 m lifts the men to
+     * ~84 % so the gate, the road ahead and the horde all sit inside the frame.
+     */
+    leadM: 4.2,
     /** how fast the camera catches up with the squad (critically damped) */
     followTau: 0.25,
     /**

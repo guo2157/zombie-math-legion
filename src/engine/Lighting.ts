@@ -23,10 +23,10 @@ export class Lighting {
   private keyZ = Number.NaN;
 
   constructor() {
-    const hemi = new HemisphereLight(0xc8d8ff, 0x5b4d85, 1.25);
-    const ambient = new AmbientLight(0xaab2e2, 0.75);
+    const hemi = new HemisphereLight(0xc8d8ff, 0x5b4d85, 0.85);
+    const ambient = new AmbientLight(0xaab2e2, 0.38);
 
-    this.key = new DirectionalLight(0xfff1d6, 4.2);
+    this.key = new DirectionalLight(0xfff1d6, 5.2);
     this.key.castShadow = CONFIG.render.shadows;
     const size = CONFIG.render.shadowRadiusM;
     this.key.shadow.mapSize.set(CONFIG.render.shadowMapSize, CONFIG.render.shadowMapSize);
@@ -41,9 +41,9 @@ export class Lighting {
     this.key.shadow.autoUpdate = false;
     this.key.shadow.needsUpdate = true;
 
-    const rimMint = new PointLight(0x4ee08a, 12, 26);
+    const rimMint = new PointLight(0x4ee08a, 16, 26);
     rimMint.position.set(-6, 3.2, 6);
-    const rimIndigo = new PointLight(0x4a86ff, 10, 26);
+    const rimIndigo = new PointLight(0x4a86ff, 13, 26);
     rimIndigo.position.set(6, 2.4, 4);
 
     // A warm rim from behind-left separates the dark figures from the violet road; without it

@@ -80,9 +80,9 @@ export class Environment {
   }
 
   private buildGround(): void {
-    const groundTex = noiseTexture('#3b3270', '#312a5e', 0.55);
+    const groundTex = noiseTexture('#241e42', '#1d1838', 0.55);
     groundTex.repeat.set(6, 60);
-    const roadTex = noiseTexture('#8a7cc8', '#7568b0', 0.85);
+    const roadTex = noiseTexture('#4a4276', '#3f3768', 0.85);
     roadTex.repeat.set(2, 70);
 
     const groundMat = new MeshStandardMaterial({ map: groundTex, roughness: 1, metalness: 0 });
