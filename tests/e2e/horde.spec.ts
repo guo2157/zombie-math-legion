@@ -22,7 +22,7 @@ test('the zombie showcase spawns five variants and releases them cleanly', async
   });
   page.on('pageerror', (e) => errors.push(String(e)));
 
-  await page.goto('/game.html?stats=1');
+  await page.goto('/?stats=1');
   await page.waitForFunction(() => window.__game !== undefined);
   await page.getByTestId('start').click();
   await page.waitForTimeout(700);
@@ -70,7 +70,7 @@ test.describe('rigged horde', () => {
     });
     page.on('pageerror', (err) => errors.push(String(err)));
 
-    await page.goto('/game.html?stats=1');
+    await page.goto('/?stats=1');
     await expect(page.getByTestId('start')).toBeVisible();
     await page.waitForFunction(() => window.__game !== undefined);
     await page.getByTestId('start').click();

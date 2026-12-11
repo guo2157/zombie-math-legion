@@ -1,5 +1,9 @@
 # REFACTOR_AUDIT — 丧尸数学军团 → Three.js 3D 重构前审计（Phase 0）
 
+> **历史文档（2026-12-11 补注）**：重构已完成，2D 版本与双轨入口已删除。文中提到的
+> `index.html`（2D）、`logic.js`、`z3d.js`、`vendor/`、根目录 `models/`、`/legacy/` 现在
+> 都不存在；现行入口是 3D 版的 `index.html`，见 `README.md`。
+
 - 审计对象：`github.com/guo2157/zombie-math-legion`（本地 git 工作树 `/home/ubuntu/zombie-math-legion-repo`，HEAD `cefcbe4`，仅 1 个 commit，与 `origin/main` 同步）
 - 审计时间：2026-12-10
 - 审计方式：读完全部源码（不抽样）+ 真机启动探测（headless Chrome + CDP，脚本见 `docs/evidence/probe*.mjs`）

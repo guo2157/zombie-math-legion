@@ -21,7 +21,7 @@ page.on('console', (m) => {
 });
 page.on('pageerror', (e) => errors.push(String(e)));
 
-await page.goto('http://127.0.0.1:5175/game.html?stats=1');
+await page.goto('http://127.0.0.1:5175/?stats=1');
 await page.waitForFunction(() => window.__game !== undefined);
 await page.waitForTimeout(900);
 await page.getByTestId('start').click();

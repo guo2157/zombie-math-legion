@@ -13,7 +13,6 @@ export class StartScreen {
         <p class="panel__sub">人数就是生命 · 撞线同归于尽 · 答对才生效</p>
         <div data-testid="codex-root"></div>
         <button type="button" class="btn btn--primary" data-testid="start">开始游戏</button>
-        <p class="panel__note">旧版 2D 入口仍在 <a href="./index.html">index.html</a></p>
       </div>
     `;
     (root.querySelector('[data-testid="start"]') as HTMLButtonElement).addEventListener('click', () =>

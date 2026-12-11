@@ -82,10 +82,10 @@ public/
 ├── draco/            ← 已就位（3 个文件：512 KB js + 192 KB wasm + 58 KB wrapper）
 ├── basis/            ← 存在但为空，必须补
 └── models/props/     ← 已就位 2 个
-models/               ← 旧源，只读保留，不得删除
+（根目录 models/ vendor/ assets/ 已随 2D 版删除；源工程进 assets/blender/，上线资产进 public/models/）
 ```
 
-原则：`models/` 与 `vendor/` 属于旧版，**只读**；新加工产物一律进 `public/models/`，源工程进 `assets/`。GLB 一旦进 `public/`，就必须在 `asset-manifest.json` 有对应条目。
+原则：上线资产一律进 `public/models/`，源工程进 `assets/blender/`，两者之外的文件不会进入构建产物。GLB 一旦进 `public/`，就必须在 `asset-manifest.json` 有对应条目。
 
 ---
 
@@ -210,7 +210,7 @@ bpy.ops.export_scene.gltf(
 
 ### 6.1 Draco（在用，勿动）
 
-两个上线 GLB 的 `extensionsRequired` 均为 `KHR_draco_mesh_compression`。`AssetManager` 用 wasm 解码器，文件在 `public/draco/`（512 KB js + 192 KB wasm + 58 KB wrapper），本地部署、无 CDN。新版 `GLTFLoader` 默认走 wasm，比旧版 `z3d.js` 强制的 js 解码快，且已在浏览器验证可加载。
+两个上线 GLB 的 `extensionsRequired` 均为 `KHR_draco_mesh_compression`。`AssetManager` 用 wasm 解码器，文件在 `public/draco/`（512 KB js + 192 KB wasm + 58 KB wrapper），本地部署、无 CDN。`GLTFLoader` 走 wasm 解码器，已在浏览器验证可加载。
 
 ### 6.2 Meshopt（依赖已装，未接线）
 

@@ -1,6 +1,10 @@
 # GAMEPLAY_BASELINE — 玩法与数值基线（冻结版）
 
-本文件是"玩法不缩水"的唯一裁判依据。**所有数值逐字抄自 `index.html` 代码（HEAD `cefcbe4`），不是从 `DESIGN.md` 抄的**（该文档有 3 处口径漂移，见 `REFACTOR_AUDIT.md §7`）。新架构若与本文件不一致，以本文件为准。
+本文件是"玩法不缩水"的唯一裁判依据。**所有数值逐字抄自已删除的 2D 版 `index.html` 代码（HEAD `cefcbe4`），不是从 `DESIGN.md` 抄的**（该文档有 3 处口径漂移，见 `REFACTOR_AUDIT.md §7`）。新架构若与本文件不一致，以本文件为准。
+
+> **2026-12-11 补注**：数值现在落在 `levels/level-01..07.json`，并由
+> `tests/fixtures/levels.frozen.json` + `tests/levels.test.ts` 逐字段锁定。文中的
+> `index.html` / `logic.js` 行号指已删除的 2D 源文件（git 历史可查）。
 
 ---
 

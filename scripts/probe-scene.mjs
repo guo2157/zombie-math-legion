@@ -4,7 +4,7 @@ const p = await b.newPage({ viewport: { width: 390, height: 844 }, deviceScaleFa
 const errs = [];
 p.on('console', m => { if (m.type() === 'error') errs.push(m.text()); });
 p.on('pageerror', e => errs.push('EXC ' + e.message));
-await p.goto('http://127.0.0.1:5175/game.html?stats=1');
+await p.goto('http://127.0.0.1:5175/?stats=1');
 await p.getByTestId('start').click();
 await p.waitForTimeout(2500);
 const info = await p.evaluate(() => {

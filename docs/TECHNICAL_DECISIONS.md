@@ -162,19 +162,19 @@ shooter: + fire（可由 attack 复用）
 ```
 技术约束：单个 clip ≤ 2 s、30 fps 烘焙、只 key 必要骨骼（≈20 根）；Death 用 `clampWhenFinished + LoopOnce`，其他 `LoopRepeat`；切换用 `crossFadeTo(0.15)`，每帧不重建 Action。
 
-## 9. 迁移策略（双轨 + 对照）
+## 9. 入口与迁移（双轨已收口）
+
+> Phase 8 起只有一条轨道：`index.html` 就是 3D 游戏，`/` 直接进入，没有 `/legacy/`。
+> 2D 文件、`game.html` 与 `copy-legacy` 构建步骤已删除，`vite.config.ts` 用 `appType: 'mpa'`
+> 保证 `/legacy/` 之类路径返回真 404。下面保留的是收口前用过的对照方法。
 
 ```
-main
-├── /                 → 新版（Vite 构建产物）
-├── /legacy/          → 旧版原样（index.html + logic.js + z3d.js + vendor/ + models/）
-└── /3d/              → 新版预览（dev）
+/                      → 3D 游戏（Vite 构建产物，唯一入口）
 ```
 
-- 旧版文件**不移动、不改写**：构建时把旧入口 copy 到 `dist/legacy/`（Vite `publicDir` 之外的 `copy` 插件或 postbuild 脚本）。
-- 规则对照门（Phase 1 就建立，之后每阶段跑）：
-  1. Vitest：`logic.js` 的 7 条自测在新 `src/game/rules/` 上原样通过；
-  2. `levels/*.json` 与 `GATES/LEVELS` 逐字段 diff 为空；
+- 规则对照门（仍在 CI 常跑）：
+  1. Vitest：原 `logic.js` 的 7 条自测由 `tests/rules.test.ts` 承接，在新 `src/game/rules/` 上原样通过；
+  2. `levels/*.json` 与 `tests/fixtures/levels.frozen.json`（收口前从 `GATES/LEVELS` 冻结）逐字段 diff 为空；
   3. 平衡回归：`tests/parity/sim.test.ts` 用同一套策略驱动新规则，结果落在基线区间（blind 第1关死、greedy 到 5–6 关、dodge 有通关）。
 
 ## 10. 测试分层

@@ -26,20 +26,19 @@
 CC0 1.0 全文：https://creativecommons.org/publicdomain/zero/1.0/legalcode
 CC0 不要求署名，本文件仍完整登记作者，以便后续替换溯源。
 
-### 1.2 已在源目录、尚未加工、不随产物分发
+### 1.2 已随 2D 版本删除的源模型（2026-12-11）
+
+根目录 `models/` 已随 2D 版本一并删除，以下仅保留删除前的授权记录，便于日后复用同一素材时溯源：
 
 | 文件 | 来源 | 作者 | 许可 | 状态 |
 |---|---|---|---|---|
-| models/boulder_01_draco.glb | Poly Haven — Boulder 01 | Rico Cilliers | CC0 1.0 | 未进 public/，减面完成后登记 |
-| models/dead_tree_trunk_draco.glb | Poly Haven — Dead Tree Trunk | Rob Tuytel | CC0 1.0 | 未进 public/，减面完成后登记 |
+| models/boulder_01_draco.glb | Poly Haven — Boulder 01 | Rico Cilliers | CC0 1.0 | 已删除（非上线资产） |
+| models/dead_tree_trunk_draco.glb | Poly Haven — Dead Tree Trunk | Rob Tuytel | CC0 1.0 | 已删除（非上线资产） |
+| models/Barrel_01_draco.glb / old_military_crate_draco.glb | Poly Haven | Jorge Camacho / Jack Mava | CC0 1.0 | 已删除；加工版在 public/models/props/ |
+| models/zombie_lo_draco.glb | 来源不明，无 URL / LICENSE / 作者，无法证明可再分发 | — | 未知 | **已删除**。五类僵尸已由自建骨骼模型替换（见 1.1）。 |
 
-### 1.3 禁止交付
-
-| 文件 | 问题 | 处置 |
-|---|---|---|
-| models/zombie_lo_draco.glb | 来源不明，仓库无原始 URL、无 LICENSE、无作者信息，无法证明可再分发 | 不得进入任何发布产物。仅允许在开发分支作临时占位；Phase 3 必须由自建角色模型替换。若最终未替换，发布阻断。 |
-
-旧版 index.html / z3d.js 在 /legacy/ 下间接引用该僵尸模型。旧版入口按需求书要求保持可运行，但 /legacy/ 不得作为正式交付内容对外发布，直到该资产被替换或取得授权证明。
+2D 版本的 `index.html` / `z3d.js` 曾间接引用那个来源不明的僵尸模型；两者均已删除，
+仓库与构建产物中不再存在该资产，该阻塞项已消解。
 
 ---
 
@@ -47,7 +46,7 @@ CC0 不要求署名，本文件仍完整登记作者，以便后续替换溯源�
 
 | 组件 | 版本 | 许可 | 位置 |
 |---|---|---|---|
-| Three.js | 0.169.0 | MIT | node_modules/three（构建期打包）；旧版副本在 vendor/three.module.js |
+| Three.js | 0.169.0 | MIT | node_modules/three（构建期打包；旧版 vendor/ 副本已删除） |
 | Draco 解码器 | three r169 随附 | Apache-2.0 | public/draco/ |
 | KTX2 / Basis 转码器 | 待补 | Apache-2.0 | public/basis/（当前为空目录） |
 | Vite | ^5.4.11 | MIT | devDependency |
@@ -102,7 +101,7 @@ OFL 义务：可自由使用与嵌入，但不得单独售卖字体文件；分�
 
 - [ ] public/ 下每个文件在本文件都有登记行
 - [ ] 所有 sha256 与 sha256sum 实测一致
-- [ ] models/zombie_lo_draco.glb 不出现在 dist/ 的正式入口依赖中
+- [x] 来源不明的 zombie_lo 模型已从仓库和构建产物中删除（根目录 `models/` 已移除）
 - [ ] dist/licenses/ 含 three（MIT）与 Draco（Apache-2.0）许可文本
 - [ ] 字体目录含 OFL.txt
 - [ ] 仓库根含 LICENSE（项目自身代码许可，待定：MIT / 私有）

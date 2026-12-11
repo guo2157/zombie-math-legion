@@ -34,7 +34,7 @@ for (const vp of VIEWPORTS) {
   });
   page.on('pageerror', (e) => errors.push(`${vp.name}: ${String(e)}`));
 
-  await page.goto('http://127.0.0.1:5175/game.html?stats=1');
+  await page.goto('http://127.0.0.1:5175/?stats=1');
   await page.waitForFunction(() => window.__game !== undefined);
   await page.waitForTimeout(900);
 

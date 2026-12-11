@@ -7,7 +7,7 @@
  */
 import { chromium } from 'playwright';
 
-const url = process.argv[2] ?? 'http://127.0.0.1:8896/dist/game.html';
+const url = process.argv[2] ?? 'http://127.0.0.1:8896/dist/index.html';
 const browser = await chromium.launch({
   channel: 'chrome',
   args: ['--enable-unsafe-swiftshader', '--use-gl=angle', '--use-angle=swiftshader'],

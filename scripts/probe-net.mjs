@@ -2,7 +2,7 @@
 import { spawn } from 'node:child_process';
 import { setTimeout as sleep } from 'node:timers/promises';
 
-const url = process.argv[2] || 'http://127.0.0.1:5175/game.html';
+const url = process.argv[2] || 'http://127.0.0.1:5175/';
 const port = 9533;
 const chrome = spawn('google-chrome', ['--headless=new', `--remote-debugging-port=${port}`,
   '--user-data-dir=/tmp/cdp404', '--no-first-run', '--enable-unsafe-swiftshader',

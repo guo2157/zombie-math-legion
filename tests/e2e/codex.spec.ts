@@ -15,7 +15,7 @@ test('the title screen renders five zombie thumbnails from the models', async ({
   });
   page.on('pageerror', (e) => errors.push(String(e)));
 
-  await page.goto('/game.html');
+  await page.goto('/');
   await page.waitForFunction(() => window.__game !== undefined);
 
   // Thumbnails are painted on an idle callback, so wait for them instead of a fixed delay.

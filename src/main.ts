@@ -157,7 +157,8 @@ window.addEventListener('keydown', (e) => {
   }
   if (e.key === 'p' || e.key === 'P') {
     game.togglePause();
-    loop.isPaused ? loop.resume() : loop.pause();
+    if (loop.isPaused) loop.resume();
+    else loop.pause();
   }
 });
 

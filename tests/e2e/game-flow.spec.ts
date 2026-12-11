@@ -12,7 +12,7 @@ test.describe('3D build boots', () => {
     });
     page.on('pageerror', (err) => errors.push(String(err)));
 
-    await page.goto('/game.html');
+    await page.goto('/');
     await expect(page.getByTestId('start')).toBeVisible();
     await page.waitForFunction(() => window.__game !== undefined);
 
@@ -41,7 +41,7 @@ test.describe('3D build boots', () => {
   });
 
   test('moves the squad by dragging on the canvas', async ({ page }) => {
-    await page.goto('/game.html');
+    await page.goto('/');
     await page.getByTestId('start').click();
     const before = (await game(page)).squadX;
 
@@ -55,7 +55,7 @@ test.describe('3D build boots', () => {
   });
 
   test('answers a gate with the real keypad and the army changes', async ({ page }) => {
-    await page.goto('/game.html');
+    await page.goto('/');
     await page.getByTestId('start').click();
 
     // Fast-forward the simulation to the first gate through the facade.
@@ -80,7 +80,7 @@ test.describe('3D build boots', () => {
   });
 
   test('pause stops marching and resume continues it', async ({ page }) => {
-    await page.goto('/game.html');
+    await page.goto('/');
     await page.getByTestId('start').click();
     await page.evaluate(() => window.__game.pause());
     const z1 = (await game(page)).walked;
@@ -91,10 +91,23 @@ test.describe('3D build boots', () => {
     await expect.poll(async () => (await game(page)).walked).toBeGreaterThan(z2);
   });
 
-  test('the legacy 2D build is still served and playable', async ({ page }) => {
-    await page.goto('/index.html');
-    await expect(page).toHaveTitle('丧尸数学军团');
-    const hasFacade = await page.evaluate(() => typeof (window as unknown as { __omGame?: unknown }).__omGame);
-    expect(hasFacade).toBe('object');
+  test('a failed model load keeps the procedural 3D placeholders, never a 2D fallback', async ({
+    page,
+  }) => {
+    await page.route('**/models/**', (route) => route.abort());
+    await page.goto('/');
+    await expect(page.getByTestId('start')).toBeVisible();
+    await page.getByTestId('start').click();
+    await expect.poll(async () => (await game(page)).phase).toBe('marching');
+
+    // The renderer is still WebGL with live programs and submitted triangles.
+    await expect.poll(async () => (await stats(page)).programs).toBeGreaterThan(0);
+    const s = await stats(page);
+    expect(s.triangles).toBeGreaterThan(0);
+    expect(s.assets.failed).toBe(2);
+
+    // No GLB arrived, so the rig stays absent and the procedural stand-ins are what is drawn.
+    expect(await page.evaluate(() => window.__game.rig())).toBeNull();
+    expect(await page.evaluate(() => window.__game.hordeRig())).toBeNull();
   });
 });

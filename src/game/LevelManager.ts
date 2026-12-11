@@ -1,9 +1,9 @@
 /**
  * Seven levels, loaded from `levels/*.json`.
  *
- * The JSON is generated from the shipped build's `GATES`/`LEVELS` tables and locked by
- * `tests/levels.test.ts`, which re-parses `index.html` and diffs every field. That test is
- * the reason this file can stay dumb: if someone edits a JSON by hand, CI says so.
+ * The values were carried over verbatim from the original 2D build and are locked by
+ * `tests/levels.test.ts`, which diffs every field against `tests/fixtures/levels.frozen.json`.
+ * That test is the reason this file can stay dumb: hand-editing a JSON turns CI red.
  */
 
 import type { GateOp } from './rules/math';

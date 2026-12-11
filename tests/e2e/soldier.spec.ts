@@ -19,7 +19,7 @@ test.describe('rigged squad', () => {
     });
     page.on('pageerror', (err) => errors.push(String(err)));
 
-    await page.goto('/game.html?stats=1');
+    await page.goto('/?stats=1');
     await expect(page.getByTestId('start')).toBeVisible();
     await page.waitForFunction(() => window.__game !== undefined);
     await page.getByTestId('start').click();

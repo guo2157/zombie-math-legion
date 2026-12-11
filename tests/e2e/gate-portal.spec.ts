@@ -52,7 +52,7 @@ function collectErrors(page: Page): string[] {
 
 test('the paper hangs above the helmets and the posts stand outside the wedge', async ({ page }) => {
   const errors = collectErrors(page);
-  await page.goto('/game.html?stats=1');
+  await page.goto('/?stats=1');
   await expect(page.getByTestId('start')).toBeVisible();
   await page.waitForFunction(() => window.__game !== undefined);
   await page.getByTestId('start').click();
@@ -92,7 +92,7 @@ test('the paper hangs above the helmets and the posts stand outside the wedge', 
 
 test('the operator sheet is readable at the moment the question opens', async ({ page }) => {
   const errors = collectErrors(page);
-  await page.goto('/game.html?stats=1');
+  await page.goto('/?stats=1');
   await page.getByTestId('start').click();
   await page.waitForFunction(() => window.__game !== undefined);
 
@@ -121,7 +121,7 @@ test('the operator sheet is readable at the moment the question opens', async ({
 test('a 360 x 800 phone still fits both posts on screen', async ({ page }) => {
   const errors = collectErrors(page);
   await page.setViewportSize({ width: 360, height: 800 });
-  await page.goto('/game.html?stats=1');
+  await page.goto('/?stats=1');
   await page.getByTestId('start').click();
   await page.waitForFunction(() => window.__game !== undefined);
 

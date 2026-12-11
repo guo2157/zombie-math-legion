@@ -1,9 +1,10 @@
 import { defineConfig } from 'vitest/config';
 
-// The new 3D build lives at /game.html while the shipped 2D build keeps /index.html.
-// Swapping the two entries is a Phase 8 decision — until then both are reachable.
+// One entry, one game: `index.html` loads the Three.js build, and `/` is the game.
+// `mpa` (not the SPA fallback) so an unknown path like /legacy/ is a real 404, not a mirror of the game.
 export default defineConfig({
   base: './',
+  appType: 'mpa',
   publicDir: 'public',
   server: { port: 5175, strictPort: true },
   build: {
@@ -11,7 +12,7 @@ export default defineConfig({
     outDir: 'dist',
     assetsInlineLimit: 0,
     rollupOptions: {
-      input: { game: 'game.html' },
+      input: { main: 'index.html' },
     },
   },
   test: {

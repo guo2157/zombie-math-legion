@@ -1,5 +1,10 @@
 # PHASE REPORT — Phase 1 / Phase 2
 
+> **历史文档（2026-12-11 补注）**：Phase 8 起项目只保留 3D 版本。`game.html` 已更名为
+> `index.html`，2D 入口、`logic.js`、`z3d.js`、根目录 `vendor/`、`models/`、`assets/`、
+> `game.json` 与 `dist/legacy/` 以及 `copy-legacy` 构建步骤均已删除。下文提到的双轨入口
+> （`/index.html` + `/game.html`）描述的是当时的中间状态。
+
 每个阶段以"能跑的代码 + 实测数字"收口，不接受"方案已给出"。所有数字来自本机命令输出，不估算。
 
 ---

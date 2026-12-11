@@ -1,5 +1,9 @@
 # ASSET_INVENTORY — 素材清单与授权核查
 
+> **历史文档（2026-12-11 补注）**：本文清点的是 2D 版本的资产。该版本已移除，文中
+> `models/`、`vendor/`、`z3d.js`、`logic.js`、`index.html` 均已删除；当前上线资产见
+> `public/models/` 与 `ASSETS_LICENSE.md`。
+
 数据来源：直接解析 GLB 二进制头（JSON chunk）+ 仓库文件清点 + Poly Haven API `api.polyhaven.com/assets?t=models` 逐个核对。所有数字为实测，非估算。
 
 ---

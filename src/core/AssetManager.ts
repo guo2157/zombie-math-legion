@@ -1,8 +1,8 @@
 /**
  * Asset loading: one cache per URL, Draco/KTX2 decoders served from `public/` (never a CDN).
  *
- * The shipped build proves the Draco path works with a JS decoder from `vendor/`; here the
- * wasm decoder is the default and the same GLBs load through the npm loader.
+ * The decoder files ship inside `public/` and are served from this site; the loader is the
+ * npm `three` build, so no CDN is involved.
  */
 
 import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
