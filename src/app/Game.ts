@@ -12,7 +12,8 @@ import { EventBus } from '../core/EventBus';
 import { GATES_PER_LEVEL, LevelManager, type GateDef, type LevelDef } from '../game/LevelManager';
 import { affordableOp, applyOp, makeQuestion, type GateOp, type Question } from '../game/rules/math';
 import { reinforcementBonus, ScoreLedger } from '../game/rules/score';
-import { aheadToWorldZ, clampLaneX, gateAhead, gateTriggerDistance as triggerDistanceFor } from '../world/Units';
+import { aheadToWorldZ, clampLaneX, gateAhead, gateTriggerDistance as triggerDistanceFor, lanePx } from '../world/Units';
+import { CombatSim, type CombatContext, type CombatResult } from '../game/combat/CombatSim';
 
 export interface GameEvents {
   phase: Phase;
@@ -38,9 +39,18 @@ export class Game {
   readonly state = new GameState();
   readonly levels: LevelManager;
   private readonly ledger = new ScoreLedger();
+  private readonly defs: readonly LevelDef[];
   private bonus = 0;
+  /** The horde, the bullets and the hits — pure logic, driven from `step`. */
+  readonly combat = new CombatSim();
+  /**
+   * Legacy battle trigger: the last gate starts at y = −160 − 410·7 and the clash begins
+   * once it passes y = 640 — i.e. after the squad has walked 800 + 410·7 = 3670 px.
+   */
+  private static readonly BATTLE_TRIGGER_PX = 800 + CONFIG.world.gateGapPx * (GATES_PER_LEVEL - 1);
 
   constructor(opts: GameOptions) {
+    this.defs = opts.levels;
     this.levels = new LevelManager(opts.levels);
     this.bus = opts.bus ?? new EventBus<GameEvents>();
     this.state.levelCount = this.levels.count;
@@ -76,6 +86,7 @@ export class Game {
     s.answered = false;
     s.gates = runtime.gates;
     s.phase = 'marching';
+    this.combat.reset(index, runtime.def, s.army);
     this.bus.emit('level', { index, startingArmy: s.army, gates: runtime.gates, def: runtime.def });
     this.bus.emit('army', s.army);
     this.bus.emit('gatesPassed', 0);
@@ -136,15 +147,69 @@ export class Game {
       return;
     }
 
-    if (s.phase !== 'marching') return;
+    if (s.phase !== 'marching' && s.phase !== 'battle') return;
 
     s.elapsed += dt;
-    s.travelledPx += CONFIG.world.marchSpeedPx * dt;
-    this.state.squadX = clampLaneX(s.squadX);
+    s.squadX = clampLaneX(s.squadX);
 
-    const nextGate = s.gatesDone;
-    if (nextGate < s.gatesTotal && s.walked >= this.gateTriggerDistance(nextGate)) {
-      this.openGate(nextGate);
+    if (s.phase === 'marching') {
+      s.travelledPx += CONFIG.world.marchSpeedPx * dt;
+      const nextGate = s.gatesDone;
+      if (nextGate < s.gatesTotal && s.walked >= this.gateTriggerDistance(nextGate)) {
+        // The volley still fires on the frame a gate opens (it runs before the gate check in
+        // the legacy update); then the world halts for the question.
+        this.applyCombat(this.combat.step(dt, this.combatContext(false), true));
+        this.openGate(nextGate);
+        return;
+      }
+    }
+
+    const result = this.combat.step(dt, this.combatContext(s.phase === 'battle'));
+    this.applyCombat(result);
+
+    if (s.army <= 0) {
+      this.finish('lost');
+      return;
+    }
+
+    if (s.phase === 'marching') {
+      // All gates answered and the last gate has left the arena: the finale begins.
+      if (s.gatesDone >= s.gatesTotal && s.travelledPx >= Game.BATTLE_TRIGGER_PX) {
+        s.phase = 'battle';
+        this.combat.startHorde(s.army, this.levelDef(s.levelIndex));
+        this.bus.emit('phase', 'battle');
+      }
+    } else if (this.combat.hordeDone && this.combat.enemies === 0) {
+      // Quota spent and the road is clear: the level is won.
+      this.finish('clear');
+    }
+  }
+
+  private levelDef(index: number): LevelDef {
+    return this.defs[index] ?? this.defs[this.defs.length - 1]!;
+  }
+
+  private combatContext(battle: boolean): CombatContext {
+    const s = this.state;
+    return {
+      army: s.army,
+      squadPx: lanePx(s.squadX),
+      levelIndex: s.levelIndex,
+      level: this.levelDef(s.levelIndex),
+      passed: s.gatesDone,
+      battle,
+    };
+  }
+
+  private applyCombat(result: CombatResult): void {
+    const s = this.state;
+    if (result.kills > 0) {
+      s.kills += result.kills;
+      s.levelKills += result.levelKills;
+    }
+    if (result.army !== s.army) {
+      s.army = result.army;
+      this.bus.emit('army', s.army);
     }
   }
 
@@ -187,10 +252,8 @@ export class Game {
       this.finish('lost');
       return true;
     }
-    if (s.gatesDone >= GATES_PER_LEVEL) {
-      // Phase 1 ends here: the horde phase arrives with the combat systems.
-      this.finish('clear');
-    }
+    // The eighth gate does not end the level: marching continues until the last gate has
+    // left the arena, then the finale horde begins (legacy `battleReady`).
     return true;
   }
 

@@ -2,7 +2,7 @@ import type { Question } from '../game/rules/math';
 import type { GateDef } from '../game/LevelManager';
 import { PX_TO_M } from './GameConfig';
 
-export type Phase = 'ready' | 'marching' | 'question' | 'clear' | 'won' | 'lost';
+export type Phase = 'ready' | 'marching' | 'question' | 'battle' | 'clear' | 'won' | 'lost';
 
 export interface Snapshot {
   readonly phase: Phase;

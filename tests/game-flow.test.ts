@@ -96,6 +96,15 @@ describe('run flow without a renderer', () => {
     expect(game.state.question!.b).toBe(4);
   });
 
+  it('leaves the opening question free of bites, even at the lane edge', () => {
+    const game = newGame();
+    game.aim(-2); // worst case: the guns point at the empty edge of the road
+    const army = game.state.army;
+    runToQuestion(game);
+    expect(game.state.army).toBe(army);
+    expect(game.state.kills).toBe(0);
+  });
+
   it('stops the simulation while paused', () => {
     const game = newGame();
     for (let i = 0; i < 60; i++) game.step(STEP);
