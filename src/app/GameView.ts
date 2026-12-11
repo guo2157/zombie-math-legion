@@ -239,6 +239,8 @@ export class GameView {
     shots: number;
     foes: number;
     flash: boolean;
+    /** Yaw of the first live zombie; 0 = facing the squad. */
+    facing: number | null;
   } {
     const probe = this.fx.probe;
     return {
@@ -248,6 +250,7 @@ export class GameView {
       shots: probe.shots,
       foes: probe.foes,
       flash: probe.flash,
+      facing: this.horde.firstYaw(),
     };
   }
 

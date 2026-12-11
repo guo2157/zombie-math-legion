@@ -52,6 +52,14 @@ export class ZombieView {
    * The variants are modelled facing -z (toward the horde's own forward), so a zombie walking
    * at the squad wants rotY = PI.
    */
+  /**
+   * Apply a contract yaw. The geometry in this file is modelled facing -Z, so the contract yaw
+   * is the object's own yaw. `ZombieRigView` overrides this because its GLB faces +Z.
+   */
+  setFacing(root: Group, rotY: number): void {
+    root.rotation.y = rotY;
+  }
+
   spawn(kind: ZombieKind, x: number, z: number, rotY = Math.PI): Group {
     const geo = this.geometryFor(kind);
     const spec = ZOMBIE_SPECS.find((s) => s.kind === kind)!;

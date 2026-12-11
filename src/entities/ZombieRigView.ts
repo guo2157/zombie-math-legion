@@ -52,6 +52,15 @@ export class ZombieRigView {
    * One zombie at world (x, z), feet on the ground, facing `rotY` under the ZombieView
    * contract (modelled facing -Z, so rotY = PI faces the squad at +Z).
    */
+  /**
+   * Apply a contract yaw. The GLB is modelled facing +Z after `export_yup`, while the contract
+   * assumes -Z, so every yaw goes through a half-turn here. Centralising it means `HordeView`
+   * can write `Math.PI` for "face the squad" and get the right answer on both renderers.
+   */
+  setFacing(root: Group, rotY: number): void {
+    root.rotation.y = rotY - Math.PI;
+  }
+
   spawn(kind: ZombieKind, x: number, z: number, rotY = Math.PI): Group {
     const proto = this.protos.get(kind);
     if (!proto) throw new Error(`unknown zombie kind ${kind}`);

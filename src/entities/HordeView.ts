@@ -31,6 +31,8 @@ const SHADOW_CAP = 96;
 interface HordeRenderer {
   readonly group: Group;
   spawn(kind: ZombieKind, x: number, z: number, rotY?: number): Group;
+  /** Contract yaw → object yaw. Differs per renderer: the GLB faces +Z, the placeholder −Z. */
+  setFacing(root: Group, rotY: number): void;
   release(root: Group): void;
   update(dt: number): void;
   clear(): void;
@@ -104,14 +106,17 @@ export class HordeView {
       const wz = screenYToWorldZ(z.y, squadZ);
       let root = this.live.get(z.id);
       if (!root) {
-        // Modelled facing -Z, so rotY = PI faces the squad at +Z (the ZombieView contract).
+        // `rotY = PI` in the ZombieView contract means "face the squad at +Z", and `spawn` has
+        // already resolved that into the holder's own yaw.
         root = this.renderer.spawn(z.type, x, wz, Math.PI);
         this.live.set(z.id, root);
       } else {
         root.position.x = x;
         root.position.z = wz;
-        // Shambling sway, deterministic per zombie: the sim only advances it when stopped.
-        root.rotation.y = Math.PI + Math.sin(z.sway) * 0.12;
+        // `Math.PI` in the contract means "face the squad at +Z". Writing it straight onto the
+        // object was the bug: the rigged GLB already carries a half-turn inside its holder, so
+        // the horde walked backwards. `setFacing` owns that conversion per renderer.
+        this.renderer.setFacing(root, Math.PI + Math.sin(z.sway) * 0.12);
       }
     }
 
@@ -123,6 +128,17 @@ export class HordeView {
 
     this.renderer.update(dt);
     this.syncShadows();
+  }
+
+  /**
+   * Yaw of the first live zombie, radians. 0 means "facing +Z", i.e. facing the squad: the
+   * `spawn` contract resolved `rotY = PI` into a holder yaw of 0. Exposed so a test can prove
+   * the horde walks *towards* the player instead of away — a sign flip here is invisible in a
+   * state assertion and very visible on screen.
+   */
+  firstYaw(): number | null {
+    for (const root of this.live.values()) return root.rotation.y;
+    return null;
   }
 
   /** One dark disc under every live zombie, in the same order as `live`. */
