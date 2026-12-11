@@ -17,6 +17,7 @@ import {
 } from '../rules/zombies';
 import { squadSlots, squadCenter } from '../rules/formation';
 import { tradeAtLine, lineBreached, LEGACY_LINE_Y } from '../rules/line';
+import { crateAt, makeCrate, type Crate } from '../rules/crates';
 import type { LevelDef } from '../LevelManager';
 
 /**
@@ -98,6 +99,12 @@ export interface CombatResult {
   shotHits: number;
   /** bucket armours broken this step */
   armorBreaks: number;
+  /** rifle volleys that left the line this step (the audio layer wants this, not the array) */
+  volleys: number;
+  /** enemy shots fired this step */
+  foeShots: number;
+  /** crates shot open this step, by side — the only way a gate's operator is ever applied */
+  crateBreaks: { index: number; side: 0 | 1 }[];
 }
 
 function filterInPlace<T>(list: T[], keep: (item: T) => boolean): void {
@@ -123,6 +130,19 @@ export function mulberry32(seed: number): () => number {
 
 export class CombatSim {
   readonly zombies: ZombieEntity[] = [];
+  /**
+   * The crates standing at the current gate, if any. They are the gate: a crate has to be shot
+   * open before its operator exists for the player at all, so a squad that walks past while
+   * firing at the horde leaves a gate unclaimed.
+   */
+  readonly crates: Crate[] = [];
+  /** gate index the live crates belong to, or −1 when none are armed */
+  crateGate = -1;
+  /**
+   * Which half of the gate's pair this crate will reveal. Drawn when the crate is armed,
+   * because a blank crate cannot let the player pick: the operator is a reveal, not a sign.
+   */
+  private crateSide: 0 | 1 = 0;
   readonly bullets: Bullet[] = [];
   readonly foes: FoeBullet[] = [];
   /** Muzzle-flash timer, read by the view. */
@@ -148,8 +168,27 @@ export class CombatSim {
     return this.hordeSpawned >= this.hordeTotal;
   }
 
+  /**
+   * Put the two crates for gate `index` on the road. Re-arming a gate that is already armed is
+   * a no-op, so callers can invoke this every frame while the squad is inside the trigger window.
+   */
+  armGate(index: number, hp?: number): void {
+    if (this.crateGate === index) return;
+    this.crates.length = 0;
+    this.crates.push(makeCrate(this.rng, hp));
+    this.crateSide = this.rng() < 0.5 ? 0 : 1;
+    this.crateGate = index;
+  }
+
+  /** Take the crates away (the gate was claimed or walked past). */
+  disarmGate(): void {
+    this.crates.length = 0;
+    this.crateGate = -1;
+  }
+
   /** New level: clear the field and pre-seed the road (legacy `seedHorde`). */
   reset(levelIndex: number, level: LevelDef, army: number): void {
+    this.disarmGate();
     this.zombies.length = 0;
     this.bullets.length = 0;
     this.foes.length = 0;
@@ -299,7 +338,7 @@ export class CombatSim {
    * frame a gate opens its question the volley still fires (it runs before the gate check in
    * the legacy update), but nothing else moves.
    */
-  step(dt: number, ctx: CombatContext, halted = false): CombatResult {
+  step(dt: number, ctx: CombatContext, halted = false, holdHorde = false): CombatResult {
     const result: CombatResult = {
       army: ctx.army,
       kills: 0,
@@ -307,15 +346,28 @@ export class CombatSim {
       breaches: 0,
       shotHits: 0,
       armorBreaks: 0,
+      volleys: 0,
+      foeShots: 0,
+      crateBreaks: [],
     };
 
+    for (const c of this.crates) c.flash = Math.max(0, c.flash - dt);
     this.muzzle = Math.max(0, this.muzzle - dt);
     this.fireTimer -= dt;
     if (this.fireTimer <= 0) {
+      result.volleys++;
       this.fireVolley(ctx);
       this.fireTimer = ctx.battle ? 0.12 : Math.max(0.24, 0.85 - ctx.army * 0.011);
     }
     if (halted) return result;
+
+    // Standing at an unbroken crate is a hold, not a breather the horde walks through: the road
+    // freezes exactly like it does for a question sheet, but the squad keeps firing, because the
+    // crates are what has to be shot. Without this, halting to aim cost two soldiers per gate.
+    if (holdHorde) {
+      this.stepBullets(result, dt);
+      return result;
+    }
 
     if (!ctx.battle) {
       // Level start is a breather. Nobody walks in until the first gate has been answered, so
@@ -369,6 +421,7 @@ export class CombatSim {
         const spd = 185 + ctx.levelIndex * 6;
         const flight = Math.max(0.3, (LEGACY_LINE_Y - z.y) / spd);
         this.foes.push({ x: z.x, y: z.y - 16, vx: (cx - z.x) / flight, vy: spd, dead: false });
+        result.foeShots++;
       }
     }
 
@@ -385,13 +438,42 @@ export class CombatSim {
     }
     filterInPlace(this.foes, (b) => !b.dead);
 
-    // Bullets fly and damage.
+    this.stepBullets(result, dt);
+
+    // The line: any zombie that touches the squad trades one life for one soldier.
+    for (const z of this.zombies) {
+      if (!z.dead && lineBreached(z.y, LEGACY_LINE_Y)) {
+        z.dead = true;
+        result.army = tradeAtLine(result.army, 1);
+        result.breaches++;
+      }
+    }
+
+    filterInPlace(this.zombies, (z) => !z.dead && z.y < 620);
+    filterInPlace(this.bullets, (b) => !b.dead && b.y > 60);
+    return result;
+  }
+
+  /** Bullets in flight: crates first, then the horde. Shared by the hold and the march. */
+  private stepBullets(result: CombatResult, dt: number): void {
     for (const b of this.bullets) {
       b.y += b.vy * dt;
       b.x += (b.vx || 0) * dt;
     }
     for (const b of this.bullets) {
       if (b.dead) continue;
+      // Crates stand in front of the horde: a round that reaches a crate stops there.
+      const crate = crateAt(this.crates, b.x, b.y);
+      if (crate) {
+        b.dead = true;
+        crate.hp -= 1;
+        crate.flash = 0.12;
+        if (crate.hp <= 0 && !crate.broken) {
+          crate.broken = true;
+          result.crateBreaks.push({ index: this.crateGate, side: this.crateSide });
+        }
+        continue;
+      }
       for (const z of this.zombies) {
         if (z.dead) continue;
         const zt = ZTYPE[z.type];
@@ -418,18 +500,5 @@ export class CombatSim {
         }
       }
     }
-
-    // The line: any zombie that touches the squad trades one life for one soldier.
-    for (const z of this.zombies) {
-      if (!z.dead && lineBreached(z.y, LEGACY_LINE_Y)) {
-        z.dead = true;
-        result.army = tradeAtLine(result.army, 1);
-        result.breaches++;
-      }
-    }
-
-    filterInPlace(this.zombies, (z) => !z.dead && z.y < 620);
-    filterInPlace(this.bullets, (b) => !b.dead && b.y > 60);
-    return result;
   }
 }

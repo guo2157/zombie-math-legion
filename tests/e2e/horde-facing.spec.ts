@@ -30,7 +30,7 @@ test('the horde faces the squad, not away from it', async ({ page }) => {
     probe = await page.evaluate(() => {
       const s = window.__game.state();
       if (s.phase === 'question') {
-        window.__game.answer(s.question?.correct ?? 0);
+        window.__game.answer(s.question?.answer ?? 0);
         return null;
       }
       window.__game.step(1 / 60);

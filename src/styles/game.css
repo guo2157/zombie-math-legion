@@ -102,6 +102,56 @@
   box-shadow: 0 0 0 1.5px rgba(143, 208, 255, 0.55);
 }
 
+.hud__tools {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* Audio toggles live in the HUD because a phone has no keyboard to mute with. They are
+   deliberately small and dim: a game sound control should be findable, not inviting. */
+.hud__toggle {
+  appearance: none;
+  border: 1px solid rgba(233, 227, 245, 0.22);
+  background: rgba(20, 18, 40, 0.55);
+  color: var(--ui-dim);
+  font-family: inherit;
+  font-size: 10px;
+  letter-spacing: 0.6px;
+  padding: 4px 7px;
+  border-radius: 6px;
+  cursor: pointer;
+  pointer-events: auto;
+  min-height: 26px;
+  transition: color 120ms ease, border-color 120ms ease, background 120ms ease;
+}
+
+.hud__toggle[data-state='on'] {
+  color: var(--mint);
+  border-color: rgba(125, 227, 169, 0.5);
+  background: rgba(125, 227, 169, 0.12);
+}
+
+.hud__toggle:active {
+  transform: scale(0.95);
+}
+
+.btn--ghost {
+  background: transparent;
+  color: var(--ui);
+  border: 1px solid rgba(233, 227, 245, 0.24);
+  font-size: 13px;
+  letter-spacing: 1px;
+  padding: 8px 16px;
+  box-shadow: none;
+  margin-bottom: 10px;
+}
+
+.btn--ghost[data-state='on'] {
+  color: var(--mint);
+  border-color: rgba(125, 227, 169, 0.55);
+}
+
 .hud__stats {
   margin-top: 4px;
   font-size: 10px;

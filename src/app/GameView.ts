@@ -9,12 +9,15 @@ import { SquadView } from '../entities/Squad';
 import { SoldierView, type SoldierState } from '../entities/SoldierView';
 import { Vector3 } from 'three';
 import { CONFIG } from './GameConfig';
+import { laneX, screenYToWorldZ } from '../world/Units';
 import { GATE_SPEC, sheetPoint } from '../world/gateSpec';
 import type { GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { ZombieView } from '../entities/ZombieView';
 import { ZombieRigView } from '../entities/ZombieRigView';
 import { HordeView } from '../entities/HordeView';
 import { CombatFx } from '../entities/CombatFx';
+import { CrateView } from '../entities/CrateView';
+import { ArmyFx } from '../entities/ArmyFx';
 import { ZOMBIE_SPECS, type ZombieKind } from '../entities/ZombieVariants';
 import { AssetManager } from '../core/AssetManager';
 
@@ -51,6 +54,10 @@ export class GameView {
   readonly horde: HordeView;
   /** Bullets, foe bullets and the muzzle flash. */
   readonly fx: CombatFx;
+  /** The two crates standing at the current gate — the only way a number is ever applied. */
+  readonly crates: CrateView;
+  /** The `+5` / `−3` pop and ground ring that fire when the head-count changes. */
+  readonly armyFx: ArmyFx;
   readonly assets: AssetManager;
   /** Non-null once all five zombie GLBs are in; until then the procedural horde draws. */
   private zombiesRig: ZombieRigView | null = null;
@@ -74,6 +81,8 @@ export class GameView {
     this.zombies = new ZombieView();
     this.horde = new HordeView();
     this.fx = new CombatFx();
+    this.crates = new CrateView();
+    this.armyFx = new ArmyFx();
     this.assets = new AssetManager(this.renderer.gl, opts.base ?? './');
 
     this.scene.levelRoot.add(
@@ -82,6 +91,8 @@ export class GameView {
       this.zombies.group,
       this.horde.group,
       this.fx.group,
+      this.crates.group,
+      this.armyFx.group,
     );
     this.scene.persistentRoot.add(this.lighting.root);
 
@@ -92,8 +103,41 @@ export class GameView {
   private wireEvents(): void {
     const { bus } = this.game;
 
+    let lastArmy = this.game.state.army;
+    /** Head-count change waiting for the answer sheet to close (it would be hidden behind it). */
+    let pendingPop = 0;
+    bus.on('army', (army) => {
+      const delta = army - lastArmy;
+      lastArmy = army;
+      if (delta === 0) return;
+      const s = this.game.state;
+      // The sheet sits over the squad for QUESTION_HOLD, so a pop fired now would animate
+      // behind an opaque panel and never be seen. Hold it until the road is visible again.
+      if (s.phase === 'question') pendingPop = delta;
+      else this.armyFx.play(delta, s.squadX, s.squadZ);
+    });
+    bus.on('phase', (phase) => {
+      if (pendingPop === 0) return;
+      if (phase !== 'marching' && phase !== 'battle') return;
+      const s = this.game.state;
+      this.armyFx.play(pendingPop, s.squadX, s.squadZ);
+      pendingPop = 0;
+    });
+
+    bus.on('combat', (result) => {
+      // The break is reported on the same step the sim disarms the gate, so the view can never
+      // observe a broken crate. Read the box's position straight out of the sim here (it is
+      // still on the road until `applyCombat` returns) and play the burst from that spot.
+      if (result.crateBreaks.length === 0) return;
+      const crate = this.game.combat.crates[0];
+      if (!crate) return;
+      this.crates.burstAt(laneX(crate.x), screenYToWorldZ(crate.y, this.game.state.squadZ));
+    });
+
     bus.on('level', ({ gates, index }) => {
+      lastArmy = this.game.state.army;
       this.environment.setGates(gates);
+      this.crates.reset();
       this.camera.snap(this.game.state.squadX, this.game.state.squadZ);
       this.lastFrameMs = 0;
       void index;
@@ -306,6 +350,9 @@ export class GameView {
     const combatDt = s.phase === 'question' || s.paused ? 0 : dt;
     this.horde.sync(this.game.combat, s.squadZ, combatDt);
     this.fx.sync(this.game.combat, s.squadZ, s.squadX);
+    this.crates.sync(this.game.combat.crates, s.squadZ);
+    this.crates.update(dt);
+    this.armyFx.update(dt);
 
     this.renderer.gl.render(this.scene.scene, this.camera.camera);
   }
@@ -374,6 +421,25 @@ export class GameView {
         w: right.x - left.x,
         h: bottom.y - top.y,
       },
+    };
+  }
+
+  /** Where the crate burst actually landed on screen, in CSS px. `null` when it is not running. */
+  crateBurstOnScreen(): { x: number; y: number; z: number; visible: boolean } | null {
+    const probe = this.crates.shardProbe;
+    if (!probe.sample) return null;
+    const [x, y, z] = probe.sample;
+    const p = new Vector3(x, y, z).project(this.camera.camera);
+    const el = this.renderer.gl.domElement;
+    const w = el.clientWidth || 390;
+    const h = el.clientHeight || 844;
+    return {
+      x: (p.x * 0.5 + 0.5) * w,
+      y: (-p.y * 0.5 + 0.5) * h,
+      z: p.z,
+      // behind the camera or off-frame are both "the burst is not visible", and both looked
+      // identical in the screenshots that missed it.
+      visible: p.z > -1 && p.z < 1 && Math.abs(p.x) < 1 && Math.abs(p.y) < 1,
     };
   }
 

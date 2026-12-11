@@ -21,6 +21,10 @@ export class QuestionPanel {
   private wrong = 0;
   private question: Question | null = null;
   private readonly onSubmit: (value: number) => void;
+  /** Optional key feedback (click or keyboard) — wired to the audio kit from `main.ts`. */
+  onKey: ((kind: 'digit' | 'clear' | 'submit') => void) | null = null;
+  /** Optional wrong-answer feedback. Fired once per rejected submit. */
+  onWrong: (() => void) | null = null;
 
   constructor(root: HTMLElement, onSubmit: (value: number) => void) {
     this.root = root;
@@ -59,6 +63,7 @@ export class QuestionPanel {
     if (label === '清除') {
       this.input = '';
       this.render();
+      this.onKey?.('clear');
       return;
     }
     if (label === '确定') {
@@ -69,6 +74,7 @@ export class QuestionPanel {
       this.input += label;
       this.msg = '';
       this.render();
+      this.onKey?.('digit');
     }
   }
 
@@ -81,10 +87,12 @@ export class QuestionPanel {
     }
     const value = Number(this.input);
     if (value === this.question.answer) {
+      this.onKey?.('submit');
       this.onSubmit(value);
       return;
     }
     this.wrong += 1;
+    this.onWrong?.();
     this.input = '';
     this.msg =
       this.wrong >= 2

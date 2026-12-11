@@ -12,6 +12,8 @@ import { StartScreen } from './ui/StartScreen';
 import { ZombieCodex } from './ui/ZombieCodex';
 import { ResultPanel } from './ui/ResultPanel';
 import type { Snapshot } from './app/GameState';
+import { AudioKit } from './audio/AudioKit';
+import { wireAudio } from './audio/wireAudio';
 
 const canvas = document.querySelector<HTMLCanvasElement>('#scene')!;
 const host = document.querySelector<HTMLElement>('#stage')!;
@@ -21,9 +23,41 @@ const startEl = document.querySelector<HTMLElement>('#start-screen')!;
 const resultEl = document.querySelector<HTMLElement>('#result-screen')!;
 
 const game = new Game({ levels: LEVELS });
+/**
+ * Sound is synthesised (see AudioKit) — no asset files, nothing to preload. The context can
+ * only start inside a user gesture, so every entry point below calls `wake()` first.
+ */
+const audio = new AudioKit();
+wireAudio(game, audio);
 const view = new GameView({ canvas, game, base: './' });
 const hud = new HUD(hudEl, game);
+hud.onToggleSound = () => {
+  void audio.wake();
+  audio.setMuted(!audio.muted);
+  if (!audio.muted && game.state.phase !== 'ready') audio.startMusic();
+  syncAudioHud();
+};
+hud.onToggleMusic = () => {
+  void audio.wake();
+  if (audio.musicOn) audio.stopMusic();
+  else audio.startMusic();
+  syncAudioHud();
+};
+function syncAudioHud(): void {
+  hud.setAudioState(!audio.muted, audio.musicOn);
+  startScreen.setMusicOn(audio.musicOn);
+}
 const startScreen = new StartScreen(startEl, () => startRun());
+syncAudioHud();
+startScreen.onToggleMusic = () => {
+  // One tap on the menu unlocks the context *and* starts the loop without launching the run,
+  // so the title screen is not silent and 开始游戏 still means "start". State is flipped
+  // synchronously; `wake()` is fire-and-forget because a pending resume() must not freeze UI.
+  void audio.wake();
+  if (audio.musicOn) audio.stopMusic();
+  else audio.startMusic();
+  syncAudioHud();
+};
 // Thumbnails are rendered from the live models, so the codex can never drift from them.
 // Must run after StartScreen, which is what creates the mount point.
 const codexRoot = startEl.querySelector<HTMLElement>('[data-testid="codex-root"]');
@@ -47,6 +81,13 @@ const question = new QuestionPanel(questionEl, (value) => {
     }, 260);
   }
 });
+
+question.onKey = (kind) => {
+  void audio.wake().then(() => audio.play(kind === 'submit' ? 'ui' : 'key'));
+};
+question.onWrong = () => {
+  void audio.wake().then(() => audio.play('wrong'));
+};
 
 /** `?stats=1` shows draw calls / triangles; the player build shows none of it. */
 const showStats = new URLSearchParams(location.search).get('stats') === '1';
@@ -100,6 +141,12 @@ game.bus.on('gatesPassed', () => hud.refresh());
 game.bus.on('level', () => hud.refresh());
 
 function startRun(): void {
+  // The start button is the gesture that unlocks audio; the menu music hands over to the run.
+  void audio.wake().then(() => {
+    audio.play('start');
+    audio.startMusic();
+    syncAudioHud();
+  });
   startScreen.hide();
   hud.setVisible(true);
   resultPanel.hide();
@@ -167,9 +214,13 @@ document.addEventListener('visibilitychange', () => {
   if (document.hidden) {
     game.pause();
     loop.pause();
+    audio.suspend();
   } else if (game.state.phase === 'marching') {
     game.resume();
     loop.resume();
+    audio.resume();
+  } else {
+    audio.resume();
   }
 });
 
@@ -241,6 +292,36 @@ export interface DebugFacade {
    */
   hordeRig(): ReturnType<GameView['hordeRig']>;
   ready(): boolean;
+  /**
+   * Audio probe. `ctx` is the real AudioContext state ('running' proves the graph exists,
+   * 'suspended' means the browser is still waiting for a gesture); `played` counts the sounds
+   * the kit actually synthesised, so a silent build reports 0 while the game is loud.
+   */
+  audio(): {
+    ctx: AudioContextState | 'none';
+    muted: boolean;
+    musicOn: boolean;
+    played: number;
+    volume: { sfx: number; music: number };
+  };
+  /** Debug only: unlock + start the loop from a script (a test cannot fake a user gesture). */
+  unlockAudio(): Promise<boolean>;
+  /** Debug only: play one named sound, bypassing the rate limiter (per-sound coverage probe). */
+  playSfx(name: string): boolean;
+  /**
+   * Crate probe: the two crates on the road right now (empty when the squad is walking), their
+   * armour, and which gate they belong to. `rendered` counts crate meshes actually visible in
+   * the scene — the number that proves the boxes reached the screen, not just the rules.
+   */
+  crates(): {
+    gate: number;
+    list: Array<{ hp: number; maxHp: number; broken: boolean; x: number; y: number }>;
+    rendered: number;
+    shards: { active: boolean; count: number; sample: [number, number, number] | null };
+    burst: { x: number; y: number; z: number; visible: boolean } | null;
+  };
+  /** Head-count pop probe: whether the `+5` / `−3` effect is currently on screen. */
+  armyFx(): { active: boolean; delta: number; opacity: number; pops: number; maxDelta: number };
 }
 
 const facade: DebugFacade = {
@@ -289,6 +370,34 @@ const facade: DebugFacade = {
   rig: () => view.rig(),
   hordeRig: () => view.hordeRig(),
   ready: () => view.stats().assets.failed === 0,
+  audio: () => ({
+    ctx: audio.state,
+    muted: audio.muted,
+    musicOn: audio.musicOn,
+    played: audio.played,
+    volume: audio.volume,
+  }),
+  unlockAudio: async () => {
+    const ok = await audio.wake();
+    audio.startMusic();
+    syncAudioHud();
+    return ok;
+  },
+  playSfx: (name) => audio.playNow(name as Parameters<typeof audio.playNow>[0]),
+  crates: () => ({
+    gate: game.combat.crateGate,
+    list: game.combat.crates.map((c) => ({
+      hp: c.hp,
+      maxHp: c.maxHp,
+      broken: c.broken,
+      x: c.x,
+      y: c.y,
+    })),
+    rendered: view.crates.visibleCount,
+    shards: view.crates.shardProbe,
+    burst: view.crateBurstOnScreen(),
+  }),
+  armyFx: () => view.armyFx.probe,
 };
 
 declare global {

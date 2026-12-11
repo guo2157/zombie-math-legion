@@ -3,11 +3,9 @@ import {
   BoxGeometry,
   CanvasTexture,
   CylinderGeometry,
-  DoubleSide,
   Group,
   IcosahedronGeometry,
   InstancedMesh,
-  MathUtils,
   Mesh,
   MeshBasicMaterial,
   MeshStandardMaterial,
@@ -68,7 +66,6 @@ export class Environment {
   /** Gate polarities (+ / −): built once and shared by every frame and every level. */
   private readonly gateMaterials = new Map<string, GateMaterials>();
   /** One paper texture per operator string; "+5" appears on many gates. */
-  private readonly signTextures = new Map<string, CanvasTexture>();
   private stone: MeshStandardMaterial | null = null;
 
   constructor() {
@@ -256,28 +253,24 @@ export class Environment {
         brace.rotation.z = side * -0.6;
         brace.castShadow = true;
 
-        // The sheet leans back 18° at the top: its normal then points 20° off the camera axis
-        // instead of 38°, which is the difference between 79 % and 94 % of the glyph height.
-        const sheet = new Mesh(
-          new PlaneGeometry(GATE_SPEC.signW, GATE_SPEC.signH),
-          new MeshBasicMaterial({
-            map: this.signTexture(op),
-            transparent: true,
-            side: DoubleSide,
-            depthWrite: false,
-            toneMapped: false,
-          }),
+        // No hanging paper anymore: the operator lives on the crate you have to shoot open.
+        // What stays is the plank cross above the road, so the frame still reads as a doorway
+        // the squad walks through rather than two loose posts.
+        const plank = new Mesh(
+          new BoxGeometry(GATE_SPEC.signW * 1.5, 0.3, 0.08),
+          this.stoneMaterial(),
         );
-        sheet.position.set(side * GATE_SPEC.signX, signCentreY, 0.06);
-        sheet.rotation.x = -MathUtils.degToRad(GATE_SPEC.signTiltDeg);
-        sheet.name = `gate-sign${op}`;
+        plank.position.set(side * GATE_SPEC.signX, signCentreY, 0.06);
+        plank.rotation.z = side * -0.04;
+        plank.castShadow = true;
+        plank.name = `gate-plank${op}`;
 
         // Ground glow: the outcome's colour spills onto the road under its own half of the gate.
         const glow = new Mesh(new PlaneGeometry(1.7, 0.68), mats.glow);
         glow.rotation.x = -Math.PI / 2;
         glow.position.set(side * GATE_SPEC.signX, 0.03, 0.1);
 
-        group.add(base, post, cap, brace, sheet, glow);
+        group.add(base, post, cap, brace, plank, glow);
       });
 
       // The line where the question opens for this gate.
@@ -327,13 +320,6 @@ export class Environment {
     return made;
   }
 
-  private signTexture(op: string): CanvasTexture {
-    const cached = this.signTextures.get(op);
-    if (cached) return cached;
-    const made = labelTexture(op);
-    this.signTextures.set(op, made);
-    return made;
-  }
 
   /**
    * Debug probe for the gate contract: the numbers e2e asserts, read from the live scene rather
@@ -561,65 +547,3 @@ function noiseTexture(base: string, speck: string, density: number): CanvasTextu
   return texture;
 }
 
-/**
- * Gate label texture: the shipped torn-paper banner, redrawn for a 1.4 × 0.86 m sheet.
- *
- * Three details keep it from reading as a UI card floating in the world: a torn bottom edge
- * (deterministic saw pattern — no randomness, so screenshots are reproducible), the semantic
- * accent strip across the top, and a hairline crease shadow that makes the sheet look bent.
- */
-function labelTexture(op: string): CanvasTexture {
-  const W = 384;
-  const H = 236;
-  const canvas = document.createElement('canvas');
-  canvas.width = W;
-  canvas.height = H;
-  const ctx = canvas.getContext('2d');
-  if (ctx) {
-    ctx.clearRect(0, 0, W, H);
-
-    // Paper body: rounded top corners, saw-toothed bottom (12 teeth, fixed depths).
-    const top = 22;
-    const bodyBottom = H - 32;
-    ctx.beginPath();
-    ctx.moveTo(8, top + 18);
-    ctx.quadraticCurveTo(8, top, 26, top);
-    ctx.lineTo(W - 26, top);
-    ctx.quadraticCurveTo(W - 8, top, W - 8, top + 18);
-    ctx.lineTo(W - 8, bodyBottom);
-    for (let i = 1; i <= 12; i++) {
-      const x = W - 8 - ((W - 16) * i) / 12;
-      const y = bodyBottom + (i % 2 === 0 ? 22 : 6) - (i === 12 ? 12 : 0);
-      ctx.lineTo(x, Math.min(H - 4, y));
-    }
-    ctx.closePath();
-    ctx.fillStyle = 'rgba(253,248,238,0.97)';
-    ctx.fill();
-
-    // Crease: a soft diagonal band, so the sheet does not look like flat white vinyl.
-    const crease = ctx.createLinearGradient(0, top, W, bodyBottom);
-    crease.addColorStop(0, 'rgba(27,24,48,0)');
-    crease.addColorStop(0.52, 'rgba(27,24,48,0.07)');
-    crease.addColorStop(0.56, 'rgba(27,24,48,0.02)');
-    crease.addColorStop(1, 'rgba(27,24,48,0)');
-    ctx.fillStyle = crease;
-    ctx.fill();
-
-    // Semantic accent strip: green adds, red costs.
-    ctx.fillStyle = op.startsWith('+') ? '#3ec48b' : '#ff6a5a';
-    ctx.beginPath();
-    ctx.roundRect(8, top, W - 16, 20, [18, 18, 0, 0]);
-    ctx.fill();
-
-    // The operator itself, sized to the sheet: 1.5 m wide means ~200 px on a portrait phone.
-    ctx.fillStyle = '#1b1830';
-    ctx.font = '800 104px "Baloo 2", system-ui, sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(op, W / 2, 130);
-  }
-  const texture = new CanvasTexture(canvas);
-  texture.colorSpace = SRGBColorSpace;
-  texture.anisotropy = 4;
-  return texture;
-}

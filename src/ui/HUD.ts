@@ -13,7 +13,12 @@ export class HUD {
   private readonly pipsEl: HTMLElement;
   private readonly phaseEl: HTMLElement;
   private readonly statsEl: HTMLElement;
+  private readonly soundBtn: HTMLButtonElement;
+  private readonly musicBtn: HTMLButtonElement;
   private readonly game: Game;
+  /** Set from `main.ts`; the HUD only owns the buttons, never the audio context. */
+  onToggleSound: (() => void) | null = null;
+  onToggleMusic: (() => void) | null = null;
   private readonly pips: HTMLElement[] = [];
   private timer: number | null = null;
 
@@ -24,7 +29,11 @@ export class HUD {
     root.innerHTML = `
       <div class="hud__row">
         <span class="hud__title">丧尸数学军团</span>
-        <span class="hud__phase" data-testid="phase">—</span>
+        <span class="hud__tools">
+          <button type="button" class="hud__toggle" data-testid="sound" aria-pressed="false">♪ 音效</button>
+          <button type="button" class="hud__toggle" data-testid="music" aria-pressed="false">♫ 音乐</button>
+          <span class="hud__phase" data-testid="phase">—</span>
+        </span>
       </div>
       <div class="hud__pips" data-testid="pips"></div>
       <div class="hud__row hud__row--numbers">
@@ -39,6 +48,10 @@ export class HUD {
     this.pipsEl = root.querySelector('[data-testid="pips"]') as HTMLElement;
     this.phaseEl = root.querySelector('[data-testid="phase"]') as HTMLElement;
     this.statsEl = root.querySelector('[data-testid="stats"]') as HTMLElement;
+    this.soundBtn = root.querySelector('[data-testid="sound"]') as HTMLButtonElement;
+    this.musicBtn = root.querySelector('[data-testid="music"]') as HTMLButtonElement;
+    this.soundBtn.addEventListener('click', () => this.onToggleSound?.());
+    this.musicBtn.addEventListener('click', () => this.onToggleMusic?.());
 
     for (let i = 0; i < 8; i++) {
       const pip = document.createElement('i');
@@ -49,6 +62,16 @@ export class HUD {
 
     this.timer = window.setInterval(() => this.refresh(), CONFIG.ui.hudIntervalMs);
     this.refresh();
+  }
+
+  /** Reflect the audio kit's actual state; called from `main.ts` after every toggle. */
+  setAudioState(sound: boolean, music: boolean): void {
+    this.soundBtn.textContent = sound ? '♪ 音效' : '♪ 静音';
+    this.soundBtn.setAttribute('aria-pressed', String(sound));
+    this.soundBtn.dataset.state = sound ? 'on' : 'off';
+    this.musicBtn.textContent = music ? '♫ 音乐' : '♫ 关';
+    this.musicBtn.setAttribute('aria-pressed', String(music));
+    this.musicBtn.dataset.state = music ? 'on' : 'off';
   }
 
   refresh(): void {
