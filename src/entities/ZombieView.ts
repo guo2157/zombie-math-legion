@@ -97,6 +97,16 @@ export class ZombieView {
     for (const child of [...this.group.children]) this.group.remove(child);
   }
 
+  /** Drop one instance (the simulation owns identities; the view only mirrors them). */
+  release(root: Group): void {
+    this.group.remove(root);
+  }
+
+  /** Placeholder bodies are static geometry; the sim supplies their motion. */
+  update(dt: number): void {
+    void dt;
+  }
+
   get count(): number {
     return this.group.children.length;
   }

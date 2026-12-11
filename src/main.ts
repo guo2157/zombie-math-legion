@@ -209,6 +209,11 @@ export interface DebugFacade {
   gates(): ReturnType<GameView['gates']>;
   /** Debug only: put the five zombie silhouettes on one line. Returns how many were placed. */
   showHorde(kinds?: readonly string[]): number;
+  /**
+   * Combat probe: simulated zombies vs. rendered horde bodies, plus the bullet instances the
+   * view is drawing. Proves the firefight reaches the screen, not just the rules.
+   */
+  combat(): ReturnType<GameView['combatView']>;
   clearHorde(): void;
   /**
    * Real on-screen size of a soldier, measured through the live projection matrix,
@@ -263,6 +268,7 @@ const facade: DebugFacade = {
   inspect: () => view.inspect(),
   gates: () => view.gates(),
   showHorde: (kinds) => view.showHorde(kinds as Parameters<GameView['showHorde']>[0]),
+  combat: () => view.combatView(),
   clearHorde: () => view.clearHorde(),
   measure: (heightM = 2.5) => {
     const cam = view.camera.camera;

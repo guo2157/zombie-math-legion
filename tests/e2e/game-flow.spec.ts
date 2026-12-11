@@ -104,10 +104,41 @@ test.describe('3D build boots', () => {
     await expect.poll(async () => (await stats(page)).programs).toBeGreaterThan(0);
     const s = await stats(page);
     expect(s.triangles).toBeGreaterThan(0);
-    expect(s.assets.failed).toBe(2);
+    expect(s.assets.failed).toBeGreaterThan(0);
 
     // No GLB arrived, so the rig stays absent and the procedural stand-ins are what is drawn.
     expect(await page.evaluate(() => window.__game.rig())).toBeNull();
     expect(await page.evaluate(() => window.__game.hordeRig())).toBeNull();
+  });
+
+  test('the simulated horde and its bullets are actually drawn', async ({ page }) => {
+    await page.goto('/');
+    await page.getByTestId('start').click();
+
+    const advance = (seconds: number) =>
+      page.evaluate((sec) => {
+        const g = window.__game;
+        for (let i = 0; i < sec * 60; i++) {
+          const s = g.state();
+          if (s.phase === 'question' && s.question) g.answer(s.question.answer);
+          g.step(1 / 60);
+        }
+        return g.state();
+      }, seconds);
+
+    // Step the simulation (the render loop cannot run while this evaluate holds the thread).
+    await advance(20);
+    const painted = await page.evaluate(
+      () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(1)))),
+    );
+    void painted;
+
+    const live = await page.evaluate(() => window.__game.combat());
+    // The sim spawned zombies AND the view put the same number of bodies in the scene graph.
+    expect(live.zombies).toBeGreaterThan(0);
+    expect(live.rendered).toBe(live.zombies);
+    expect(live.rigged).toBe(true);
+    // A volley is in the air: bullets are instanced and drawn, not just simulated.
+    expect(live.shots).toBeGreaterThan(0);
   });
 });

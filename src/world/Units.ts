@@ -58,3 +58,12 @@ export const boxM = (w: number, h: number): { w: number; h: number } => ({
   w: pxToM(w),
   h: pxToM(h),
 });
+
+/**
+ * Legacy screen y (px, growing downward as the horde advances) → world z, given the squad's
+ * own world z. The squad apex stands at `CONFIG.world.apexPx` (520), which is the same anchor
+ * `SoldierView` uses, so a zombie at y = 520 and a soldier in the front rank occupy the same
+ * metre of road.
+ */
+export const screenYToWorldZ = (legacyY: number, squadZ: number): number =>
+  squadZ + pxToM(legacyY - CONFIG.world.apexPx);
