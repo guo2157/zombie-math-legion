@@ -88,6 +88,57 @@ def box(name, centre, size, colour):
     return mesh_object(name, verts, faces, colour)
 
 
+def tube(name, p0, p1, r0, r1, colour, sides=10, depth=1.0):
+    """Tapered capsule between two points: the shape that stops a limb reading as a plank.
+
+    `depth` squashes the cross-section along the local Y so a torso can be wider than it is
+    deep without a second primitive. Caps are flat fans — cheap, and they sit inside a joint.
+    """
+    from mathutils import Vector
+
+    a = Vector(p0)
+    b = Vector(p1)
+    axis = b - a
+    length = axis.length
+    n = axis / length
+    up = Vector((0, 0, 1)) if abs(n.z) < 0.9 else Vector((0, 1, 0))
+    u = n.cross(up).normalized()
+    v = n.cross(u).normalized()
+
+    verts = []
+    rings = []
+    for centre, radius in ((a, r0), (b, r1)):
+        ring = []
+        for i in range(sides):
+            ang = 2.0 * math.pi * i / sides
+            pt = centre + u * (radius * math.cos(ang)) + v * (radius * depth * math.sin(ang))
+            ring.append(len(verts))
+            verts.append((pt.x, pt.y, pt.z))
+        rings.append(ring)
+
+    faces = []
+    for i in range(sides):
+        j = (i + 1) % sides
+        faces.append((rings[0][i], rings[0][j], rings[1][j], rings[1][i]))
+    for ring, centre in ((rings[0], a), (rings[1], b)):
+        tip = len(verts)
+        verts.append((centre.x, centre.y, centre.z))
+        for i in range(sides):
+            j = (i + 1) % sides
+            faces.append((ring[i], ring[j], tip))
+    return mesh_object(name, verts, faces, colour)
+
+
+def ball(name, centre, radius, colour, subdivisions=1, scale=(1.0, 1.0, 1.0)):
+    bpy.ops.mesh.primitive_ico_sphere_add(subdivisions=subdivisions, radius=radius, location=centre)
+    obj = bpy.context.active_object
+    obj.name = name
+    obj.scale = scale
+    bpy.ops.object.transform_apply(location=False, rotation=False, scale=True)
+    paint(obj, colour)
+    return obj
+
+
 # ------------------------------------------------------------------- armature
 BONES = [
     ('root',       (0, 0, 0.00), (0, 0, 0.30), None),
@@ -132,44 +183,73 @@ def build_armature():
 
 # ------------------------------------------------------------------ body parts
 PARTS = [
-    # name,        bone,          centre,                 size,                colour
-    ('pelvis',     'hips',        (0, 0, 1.12),           (0.26, 0.18, 0.24),  CLOTH),
-    ('waist',      'spine',       (0, 0, 1.42),           (0.26, 0.17, 0.26),  CLOTH),
-    ('chest',      'chest',       (0, 0, 1.70),           (0.28, 0.18, 0.30),  CLOTH),
-    ('neck',       'head',        (0, 0, 1.885),          (0.10, 0.10, 0.08),  SKIN),
-    ('thigh.L',    'thigh.L',     (0.09, 0, 0.75),        (0.12, 0.13, 0.52),  CLOTH),
-    ('shin.L',     'shin.L',      (0.09, 0, 0.29),        (0.105, 0.115, 0.46),CLOTH),
-    ('thigh.R',    'thigh.R',     (-0.09, 0, 0.75),       (0.12, 0.13, 0.52),  CLOTH),
-    ('shin.R',     'shin.R',      (-0.09, 0, 0.29),       (0.105, 0.115, 0.46),CLOTH),
-    ('upperarm.L', 'upperarm.L',  (0.235, 0, 1.62),       (0.10, 0.11, 0.38),  CLOTH),
-    ('lowerarm.L', 'lowerarm.L',  (0.315, -0.09, 1.32),   (0.09, 0.10, 0.34),  SKIN),
-    ('upperarm.R', 'upperarm.R',  (-0.235, 0, 1.62),      (0.10, 0.11, 0.38),  CLOTH),
-    ('lowerarm.R', 'lowerarm.R',  (-0.315, -0.09, 1.32),  (0.09, 0.10, 0.34),  SKIN),
-    ('rifle',      'lowerarm.R',  (-0.315, -0.32, 1.28),  (0.06, 0.52, 0.06),  GEAR),
+    # name,        bone,          p0 / centre,             p1 / size,               colour
+    ('pelvis',     'hips',        (0, 0, 1.02),            (0, 0, 1.25),            CLOTH),
+    ('waist',      'spine',       (0, 0, 1.25),            (0, 0, 1.46),            CLOTH),
+    ('chest',      'chest',       (0, 0, 1.46),            (0, 0, 1.74),            CLOTH),
+    ('neck',       'head',        (0, 0, 1.80),            (0, 0, 1.95),            SKIN),
+    ('thigh.L',    'thigh.L',     (0.085, 0, 1.00),        (0.09, 0, 0.50),         CLOTH),
+    ('shin.L',     'shin.L',      (0.09, 0, 0.50),         (0.09, 0, 0.09),         CLOTH),
+    ('thigh.R',    'thigh.R',     (-0.085, 0, 1.00),       (-0.09, 0, 0.50),        CLOTH),
+    ('shin.R',     'shin.R',      (-0.09, 0, 0.50),        (-0.09, 0, 0.09),        CLOTH),
+    ('upperarm.L', 'upperarm.L',  (0.155, 0, 1.78),        (0.20, 0, 1.51),         CLOTH),
+    ('lowerarm.L', 'lowerarm.L',  (0.20, 0, 1.51),         (0.225, -0.05, 1.25),    SKIN),
+    ('upperarm.R', 'upperarm.R',  (-0.155, 0, 1.78),       (-0.20, 0, 1.51),        CLOTH),
+    ('lowerarm.R', 'lowerarm.R',  (-0.20, 0, 1.51),        (-0.225, -0.05, 1.25),   SKIN),
+]
+
+# (radius at the start, radius at the end, cross-section depth, sides)
+TUBE = {
+    'pelvis':     (0.115, 0.125, 0.78, 12),
+    'waist':      (0.125, 0.135, 0.72, 12),
+    'chest':      (0.135, 0.165, 0.70, 12),
+    'neck':       (0.052, 0.048, 1.00, 8),
+    'thigh.L':    (0.078, 0.055, 0.95, 10),
+    'thigh.R':    (0.078, 0.055, 0.95, 10),
+    'shin.L':     (0.055, 0.038, 0.95, 10),
+    'shin.R':     (0.055, 0.038, 0.95, 10),
+    'upperarm.L': (0.050, 0.042, 0.95, 10),
+    'upperarm.R': (0.050, 0.042, 0.95, 10),
+    'lowerarm.L': (0.042, 0.034, 0.95, 10),
+    'lowerarm.R': (0.042, 0.034, 0.95, 10),
+}
+
+BOOTS = [
+    ('boot.L', 'shin.L', (0.09, -0.035, 0.045), (0.105, 0.265, 0.09), GEAR),
+    ('boot.R', 'shin.R', (-0.09, -0.035, 0.045), (0.105, 0.265, 0.09), GEAR),
+    ('rifle', 'lowerarm.R', (-0.24, -0.30, 1.30), (0.05, 0.46, 0.05), GEAR),
 ]
 
 
 def build_body():
     """One mesh, one material, one primitive: every part rigidly bound to a single bone.
 
-    Rigid binding is deliberate. A 0.219 m packed wedge does not benefit from smooth joint
-    falloff, a low-poly cartoon reads better with crisp facets, and exact weights make this
-    script reproducible in headless Blender instead of depending on a heat-map solve.
+    Rigid binding is deliberate — exact weights make this reproducible in headless Blender
+    instead of depending on a heat-map solve, and a packed wedge does not benefit from smooth
+    joint falloff. What changed in Phase 6 is the *shape*: limbs and torso are tapered tubes and
+    the skull is a sphere, because a body made of nine boxes reads as a toy soldier no matter how
+    well it is lit.
     """
     made = []
-    for name, bone, centre, size, colour in PARTS:
+    for name, bone, p0, p1, colour in PARTS:
+        r0, r1, depth, sides = TUBE[name]
+        made.append((tube('p_' + name, p0, p1, r0, r1, colour, sides=sides, depth=depth), bone))
+
+    for name, bone, centre, size, colour in BOOTS:
         made.append((box('p_' + name, centre, size, colour), bone))
 
-    # Head: an icosphere reads as a skull rather than a crate, for ~80 triangles.
-    bpy.ops.mesh.primitive_ico_sphere_add(subdivisions=1, radius=0.145, location=(0, 0, 2.10))
-    head = bpy.context.active_object
-    head.name = 'p_head'
-    paint(head, SKIN)
-    made.append((head, 'head'))
+    # Hands: a sphere at the wrist reads as a fist at 40 px, a box reads as a brick.
+    made.append((ball('p_hand.L', (0.232, -0.055, 1.225), 0.046, SKIN), 'lowerarm.L'))
+    made.append((ball('p_hand.R', (-0.232, -0.055, 1.225), 0.046, SKIN), 'lowerarm.R'))
 
-    # Helmet and brim: the silhouette cue the whole squad is recognised by.
-    made.append((box('p_helmet', (0, 0, 2.26), (0.30, 0.30, 0.14), HELMET), 'head'))
-    made.append((box('p_brim', (0, -0.03, 2.20), (0.33, 0.36, 0.05), HELMET), 'head'))
+    # Skull, jaw, helmet shell, brim. The jaw keeps the face from being a beach ball; the brim
+    # is the silhouette cue the whole squad is recognised by.
+    made.append((ball('p_head', (0, -0.005, 2.09), 0.125, SKIN, subdivisions=2,
+                      scale=(0.94, 1.02, 1.16)), 'head'))
+    made.append((box('p_jaw', (0, -0.05, 1.995), (0.115, 0.115, 0.07), SKIN), 'head'))
+    made.append((ball('p_helmet', (0, 0.005, 2.19), 0.142, HELMET, subdivisions=2,
+                      scale=(1.0, 1.04, 0.86)), 'head'))
+    made.append((box('p_brim', (0, -0.075, 2.105), (0.235, 0.295, 0.026), HELMET), 'head'))
 
     for obj, bone in made:
         vg = obj.vertex_groups.new(name=bone)
@@ -187,7 +267,9 @@ def build_body():
     bpy.ops.mesh.select_all(action='SELECT')
     bpy.ops.mesh.normals_make_consistent(inside=False)
     bpy.ops.object.mode_set(mode='OBJECT')
-    bpy.ops.object.shade_flat()
+    # Smooth shading on tapered tubes reads as flesh; flat facets on a 10-sided limb read as a
+    # carved block, which is exactly the complaint this pass answers.
+    bpy.ops.object.shade_smooth()
 
     apply_vertex_colour_material(body)
     return body

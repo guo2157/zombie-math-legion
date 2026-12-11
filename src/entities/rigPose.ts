@@ -11,7 +11,7 @@
  * swings the limb backwards (−Z). Forward swings are therefore negative.
  */
 
-export type PoseState = 'idle' | 'walk' | 'run' | 'shoot' | 'hurt' | 'death';
+export type PoseState = 'idle' | 'walk' | 'run' | 'shoot' | 'hurt' | 'death' | 'shamble';
 
 export interface Pose {
   /** hip pitch, radians about X (negative = lean forward) */
@@ -28,6 +28,12 @@ export interface Pose {
   readonly foreR: number;
   /** vertical bob of the whole body, metres */
   readonly bobY: number;
+  /** pelvis twist about Y: the hips lead the leg that is swinging forward */
+  readonly hipYaw: number;
+  /** chest counter-twist about Y: shoulders oppose the pelvis, which is what makes a gait read */
+  readonly chestYaw: number;
+  /** head yaw, keeps the gaze forward while the body twists */
+  readonly headYaw: number;
   /** whole-body pitch for the death fall, radians */
   readonly fall: number;
 }
@@ -53,6 +59,9 @@ const IDLE: Pose = {
   foreL: -0.06,
   foreR: -0.06,
   bobY: 0,
+  hipYaw: 0,
+  chestYaw: 0,
+  headYaw: 0,
   fall: 0,
 };
 
@@ -63,9 +72,11 @@ const IDLE: Pose = {
 export function poseFor(state: PoseState, t: number): Pose {
   switch (state) {
     case 'walk':
-      return locomotion(t, WALK_HZ, 0.68, 0.6, 0.028, 0.07);
+      return locomotion(t, WALK_HZ, 0.72, 0.62, 0.03, 0.07);
     case 'run':
       return locomotion(t, RUN_HZ, 0.88, 0.72, 0.05, 0.18);
+    case 'shamble':
+      return shamblePose(t);
     case 'shoot': {
       // Braced stance, both arms out, a 5 Hz recoil that decays to nothing.
       const kick = Math.exp(-6 * (t % 0.5)) * Math.sin(t * TAU * 5) * 0.09;
@@ -160,6 +171,44 @@ function locomotion(
     foreL: -0.25 - 0.15 * s,
     foreR: -0.25 - 0.15 * s2,
     bobY: bob * Math.abs(Math.sin(p)),
+    // Pelvis and chest turn opposite ways; the head cancels most of it so the men keep looking
+    // down the road. Without these three the gait reads as a scissor, not as a walk.
+    hipYaw: swing * 0.22 * s,
+    chestYaw: -swing * 0.26 * s,
+    headYaw: swing * 0.1 * s,
+    fall: 0,
+  };
+}
+
+/**
+ * The undead walk: hunched, arms out, and asymmetrical.
+ *
+ * Symmetry is what makes a figure read as a model. A zombie drags one leg, holds its shoulders
+ * higher on one side and lets its head loll, so the two halves of the body disagree about what
+ * they are doing — that disagreement is the "not a man" cue.
+ */
+export function shamblePose(t: number): Pose {
+  const p = t * TAU * 0.62;
+  const drag = Math.sin(p) * 0.34;
+  const push = Math.sin(p + 2.1) * 0.5;
+  const sway = Math.sin(p * 0.5);
+  return {
+    hip: -0.12 + 0.03 * sway,
+    spine: 0.46 + 0.05 * sway,
+    head: 0.3 + 0.1 * Math.sin(p * 1.7),
+    // Left leg pushes, right leg drags: different amplitudes, and the drag lags behind.
+    thighL: push,
+    thighR: drag * 0.6,
+    shinL: Math.max(0, Math.sin(p + 1.4)) * 0.42,
+    shinR: 0.1 + Math.max(0, Math.sin(p + 2.4)) * 0.16,
+    armL: -1.15 + 0.18 * Math.sin(p + 0.6),
+    armR: -0.85 + 0.22 * Math.sin(p + 1.9),
+    foreL: -0.3,
+    foreR: -0.55,
+    bobY: 0.02 * Math.abs(Math.sin(p)),
+    hipYaw: 0.1 * sway,
+    chestYaw: 0.06 * sway,
+    headYaw: -0.14 * sway,
     fall: 0,
   };
 }

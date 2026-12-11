@@ -1,11 +1,12 @@
-import { Group } from 'three';
-import type { SkinnedMesh } from 'three';
+import { Group, Matrix4 } from 'three';
+import type { InstancedMesh, Object3D, SkinnedMesh } from 'three';
 import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
 import type { GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { CONFIG } from '../app/GameConfig';
 import { pxToM } from '../world/Units';
 import { FORM, type Slot } from '../game/rules/formation';
 import { RigDriver } from './RigDriver';
+import { shadowDisc } from './contactShadow';
 import type { PoseState } from './rigPose';
 
 /**
@@ -30,11 +31,21 @@ export type SoldierState = PoseState;
 /** Slots nearest the player's eye that animate at the full frame rate. */
 const FULL_RATE_SLOTS = 24;
 const FAR_INTERVAL_S = 1 / 30;
-/** Deterministic per-man phase offset: 64 men in lockstep read as one rigid block. */
-const STRIDE_SKEW_S = 0.137;
+/**
+ * Deterministic per-man phase offset.
+ *
+ * 0.137 s looked like a crowd of individuals but read as a *mess* from the chase camera: five
+ * men in one rank at five different points of the cycle produce a fan of legs, not a column.
+ * A squad marching together only needs a few hundredths of a second of drift to avoid looking
+ * mechanical.
+ */
+const STRIDE_SKEW_S = 0.052;
 
 interface Soldier {
-  readonly root: import('three').Object3D;
+  /** Pivot that carries facing and body scale; the GLB root stays at identity. */
+  readonly holder: Group;
+  /** The cloned GLB scene; `RigDriver` writes the death fall onto its rotation.x. */
+  readonly root: Object3D;
   readonly driver: RigDriver;
   readonly slot: number;
   /** Local animation clock, seconds. */
@@ -45,6 +56,13 @@ interface Soldier {
 
 export class SoldierView {
   readonly group = new Group();
+  /**
+   * Contact shadows, one InstancedMesh for the whole squad: a skinned mesh is one draw call per
+   * man and enabling its shadow would double the pass. A disc under each pair of boots is the
+   * cheap cue that grounds them — without it a dense rank reads as blocks hovering over a road.
+   */
+  private readonly shadows: InstancedMesh;
+  private readonly shadowMatrix = new Matrix4();
   private readonly pool: Soldier[] = [];
   private state: SoldierState = 'idle';
   private active = 0;
@@ -52,11 +70,26 @@ export class SoldierView {
   constructor(gltf: GLTF) {
     this.group.name = 'squad-rigged';
 
+    this.shadows = shadowDisc(CONFIG.army.maxRendered, 0.42);
+    this.group.add(this.shadows);
+
     for (let i = 0; i < CONFIG.army.maxRendered; i++) {
       const root = cloneSkinned(gltf.scene);
+      // Facing lives on the holder, not on the root: the driver rotates `root.rotation.x` for
+      // the death fall, and a 180° yaw on the same object would send the fall backwards.
+      root.rotation.set(0, 0, 0);
+      const holder = new Group();
       // Blender builds the man facing -Y; `export_yup` turns that into +Z, and the lane is -Z.
-      root.rotation.y = Math.PI;
-      root.visible = false;
+      holder.rotation.y = Math.PI + ((((i * 41) % 7) - 3) * 0.075);
+      // Posture bias per man: a couple of degrees of pitch and roll. Five men who lean by the
+      // exact same amount read as one model repeated, no matter how well they walk.
+      holder.rotation.x = (((i * 17) % 5) - 2) * 0.022;
+      holder.rotation.z = (((i * 29) % 5) - 2) * 0.018;
+      // Individuals, not clones: a 0.94–1.06 height spread plus a small yaw keeps five men in a
+      // 0.26 m-spaced rank from reading as one extruded block.
+      holder.scale.setScalar(0.88 + (((i * 37) % 13) / 13) * 0.24);
+      holder.add(root);
+      holder.visible = false;
       root.name = `soldier-${i}`;
       root.traverse((o) => {
         const mesh = o as SkinnedMesh;
@@ -67,13 +100,14 @@ export class SoldierView {
       });
 
       this.pool.push({
+        holder,
         root,
         driver: new RigDriver(root),
         slot: i,
         t: i * STRIDE_SKEW_S,
         pending: 0,
       });
-      this.group.add(root);
+      this.group.add(holder);
     }
   }
 
@@ -106,9 +140,13 @@ export class SoldierView {
       const soldier = this.pool[i]!;
       const slot = slots[i]!;
       // forward is -z, so ranks behind the apex sit at larger z. y belongs to the driver (bob).
-      soldier.root.position.x = centreM + pxToM(slot.x);
-      soldier.root.position.z = squadZM + pxToM(slot.y - FORM.apexY);
-      soldier.root.visible = true;
+      soldier.holder.position.x = centreM + pxToM(slot.x);
+      soldier.holder.position.z = squadZM + pxToM(slot.y - FORM.apexY);
+      soldier.holder.visible = true;
+      this.shadowMatrix
+        .makeRotationX(-Math.PI / 2)
+        .setPosition(soldier.holder.position.x, 0.035, soldier.holder.position.z);
+      this.shadows.setMatrixAt(i, this.shadowMatrix);
 
       if (i < FULL_RATE_SLOTS) {
         soldier.t += dt;
@@ -122,7 +160,9 @@ export class SoldierView {
         }
       }
     }
-    for (let i = n; i < this.active; i++) this.pool[i]!.root.visible = false;
+    for (let i = n; i < this.active; i++) this.pool[i]!.holder.visible = false;
+    this.shadows.count = n;
+    this.shadows.instanceMatrix.needsUpdate = true;
     this.active = n;
   }
 

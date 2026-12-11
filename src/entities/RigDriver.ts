@@ -81,9 +81,10 @@ export class RigDriver {
     this.drive('upperarmR', pose.armR, k);
     this.drive('lowerarmL', pose.foreL, k);
     this.drive('lowerarmR', pose.foreR, k);
-    this.drive('spine', pose.spine, k);
-    this.drive('head', pose.head, k);
-    this.drive('hips', pose.hip, k);
+    // Yaw carries the twist that separates a gait from a scissor: pelvis leads, chest opposes.
+    this.drive('spine', pose.spine, k, pose.chestYaw);
+    this.drive('head', pose.head, k, pose.headYaw);
+    this.drive('hips', pose.hip, k, pose.hipYaw);
 
     // Whole-body pitch (death) and the vertical bob are applied on the mesh root, not on a bone:
     // the skeleton has no root motion channel any more, so the fall has to live here.
@@ -97,10 +98,16 @@ export class RigDriver {
     return q ? [q.x, q.y, q.z, q.w] : [];
   }
 
-  private drive(name: LimbName, angle: number, k: number): void {
+  private drive(name: LimbName, angle: number, k: number, yaw = 0): void {
     const bone = this.bones.get(name);
     if (!bone) return;
-    this.euler.set(angle, 0, 0);
+    // LIMB_AXIS, not X: a Blender bone's local Y runs down the limb, and after `export_yup` the
+    // swing axis that moves a leg forward/back is local Z. Rotating about X scissored the legs
+    // sideways — invisible from behind, which is why the squad looked like it was sliding.
+    const limb = name.startsWith('thigh') || name.startsWith('shin') ||
+      name.startsWith('upperarm') || name.startsWith('lowerarm');
+    if (limb) this.euler.set(0, yaw, angle);
+    else this.euler.set(angle, yaw, 0);
     this.target.setFromEuler(this.euler);
     const rest = this.bind.get(name);
     // delta = bind * rot, i.e. the swing is applied in the bone's own space.

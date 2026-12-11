@@ -31,18 +31,15 @@ test('the zombie showcase spawns five variants and releases them cleanly', async
   // rig (one SkinnedMesh each), so wait for it instead of racing the placeholder (three each).
   await expect.poll(async () => (await hordeRig(page)) !== null, { timeout: 30_000 }).toBe(true);
 
-  const meshes = (): Promise<number> => page.evaluate(() => window.__game.inspect().meshes);
   const calls = (): Promise<number> => page.evaluate(() => window.__game.stats().calls);
 
-  const meshesBefore = await meshes();
-  expect(meshesBefore).toBeGreaterThan(0);
-
+  // `inspect().meshes` counts the whole scene graph, and gates + verge props scroll in and out of
+  // the frustum while the squad marches: the delta ranged from +4 to +14 across runs. It cannot
+  // isolate the horde. The structural count that can is the rig's own: one SkinnedMesh per
+  // zombie, and `hordeRig().count` is maintained by the view, not by the camera.
   const placed = await page.evaluate(() => window.__game.showHorde());
   expect(placed).toBe(5);
-
-  const meshesWithHorde = await meshes();
-  // 5 variants x 1 SkinnedMesh each, exactly. This is independent of camera position.
-  expect(meshesWithHorde - meshesBefore).toBe(5);
+  expect((await hordeRig(page))!.count).toBe(5);
 
   // Sanity: they are also actually being drawn, not merely present in the graph.
   const callsWithHorde = await calls();
@@ -51,13 +48,15 @@ test('the zombie showcase spawns five variants and releases them cleanly', async
 
   await page.evaluate(() => window.__game.clearHorde());
   await page.waitForTimeout(150);
-  expect(await meshes()).toBe(meshesBefore);
+  expect((await hordeRig(page))!.count).toBe(0);
 
   // An explicit list spawns only those, and an empty list is a no-op returning 0.
   expect(await page.evaluate(() => window.__game.showHorde(['brute']))).toBe(1);
-  expect(await meshes()).toBe(meshesBefore + 1);
+  expect((await hordeRig(page))!.count).toBe(1);
+  // `showHorde([])` is the documented "empty request": it returns 0 and clears the row rather
+  // than leaving the previous spawn standing.
   expect(await page.evaluate(() => window.__game.showHorde([]))).toBe(0);
-  expect(await meshes()).toBe(meshesBefore);
+  expect((await hordeRig(page))!.count).toBe(0);
 
   expect(errors).toEqual([]);
 });

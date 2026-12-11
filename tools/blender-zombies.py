@@ -19,6 +19,7 @@
 # Coordinate contract: Blender Z-up, feet at z = 0, facing -Y. export_yup=True turns that into
 # Y-up facing +Z, which is the direction the horde walks toward the squad - so unlike the
 # soldier there is no PI rotation on the three.js side.
+import math
 import os
 import sys
 
@@ -110,6 +111,74 @@ def tube(name, centre, radius, height, colour):
 
 
 # --------------------------------------------------------------------- walker
+def capsule(name, centre, size, colour, sides=10):
+    """A box spec turned into an organic capsule.
+
+    Every part in this file is authored as (centre, size), so one conversion gives all five
+    variants rounded limbs and torsos without rewriting five tables by hand: the capsule runs
+    along whichever axis is longest and takes its radius from the shorter two.
+    """
+    cx, cy, cz = centre
+    sx, sy, sz = size
+    if sz >= sx and sz >= sy:
+        p0, p1 = (cx, cy, cz - sz / 2), (cx, cy, cz + sz / 2)
+        r = min(sx, sy) / 2.0
+        depth = (max(sx, sy) / 2.0) / r if r > 0 else 1.0
+    elif sy >= sx:
+        p0, p1 = (cx, cy - sy / 2, cz), (cx, cy + sy / 2, cz)
+        r = min(sx, sz) / 2.0
+        depth = (max(sx, sz) / 2.0) / r if r > 0 else 1.0
+    else:
+        p0, p1 = (cx - sx / 2, cy, cz), (cx + sx / 2, cy, cz)
+        r = min(sy, sz) / 2.0
+        depth = (max(sy, sz) / 2.0) / r if r > 0 else 1.0
+    if r <= 0:
+        return box(name, centre, size, colour)
+    return capsule_tube(name, p0, p1, r, r, colour, sides=sides, depth=depth)
+
+
+def capsule_tube(name, p0, p1, r0, r1, colour, sides=10, depth=1.0):
+    """Tapered capsule between two points (see tools/blender-soldier.py for the rationale).
+
+    Named `capsule_tube` because this file already has a `tube(name, centre, radius, height,
+    colour)` for upright cylinders, and shadowing it would silently change every torso.
+    """
+    from mathutils import Vector
+
+    a = Vector(p0)
+    b = Vector(p1)
+    axis = b - a
+    if axis.length == 0:
+        return box(name, (a.x, a.y, a.z), (r0 * 2, r0 * 2, r0 * 2), colour)
+    n = axis / axis.length
+    up = Vector((0, 0, 1)) if abs(n.z) < 0.9 else Vector((0, 1, 0))
+    u = n.cross(up).normalized()
+    v = n.cross(u).normalized()
+
+    verts = []
+    rings = []
+    for centre, radius in ((a, r0), (b, r1)):
+        ring = []
+        for i in range(sides):
+            ang = 2.0 * math.pi * i / sides
+            pt = centre + u * (radius * math.cos(ang)) + v * (radius * depth * math.sin(ang))
+            ring.append(len(verts))
+            verts.append((pt.x, pt.y, pt.z))
+        rings.append(ring)
+
+    faces = []
+    for i in range(sides):
+        j = (i + 1) % sides
+        faces.append((rings[0][i], rings[0][j], rings[1][j], rings[1][i]))
+    for ring, centre in ((rings[0], a), (rings[1], b)):
+        tip = len(verts)
+        verts.append((centre.x, centre.y, centre.z))
+        for i in range(sides):
+            j = (i + 1) % sides
+            faces.append((ring[i], ring[j], tip))
+    return mesh_object(name, verts, faces, colour)
+
+
 def walker_bones():
     return [
         ('root',       (0, 0, 0.00), (0, 0, 0.28), None),
@@ -502,7 +571,9 @@ def build_body(parts):
         shape = part[0]
         if shape == 'box':
             _, name, bone, centre, size, colour = part
-            made.append((box('p_' + name, centre, size, colour), bone))
+            # Boxes are capsules now: the authored (centre, size) table still decides the extent,
+            # but the cross-section is round, so a zombie reads as a body rather than a crate.
+            made.append((capsule('p_' + name, centre, size, colour), bone))
         elif shape == 'ball':
             _, name, bone, centre, radius, colour = part
             made.append((ball('p_' + name, centre, radius, colour), bone))
@@ -529,7 +600,7 @@ def build_body(parts):
     bpy.ops.mesh.select_all(action='SELECT')
     bpy.ops.mesh.normals_make_consistent(inside=False)
     bpy.ops.object.mode_set(mode='OBJECT')
-    bpy.ops.object.shade_flat()
+    bpy.ops.object.shade_smooth()
 
     apply_vertex_colour_material(body)
     return body
