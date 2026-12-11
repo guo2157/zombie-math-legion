@@ -7,6 +7,7 @@ import {
   Group,
   IcosahedronGeometry,
   InstancedMesh,
+  MathUtils,
   Mesh,
   MeshBasicMaterial,
   MeshStandardMaterial,
@@ -17,6 +18,15 @@ import {
 } from 'three';
 import { CONFIG } from '../app/GameConfig';
 import { ROAD_HALF_M } from '../world/Units';
+import {
+  GATE_SPEC,
+  gateOpeningM,
+  headClearanceM,
+  shoulderClearanceM,
+  signBottomM,
+  signCentreY,
+  signGapM,
+} from '../world/gateSpec';
 import type { GateOp } from '../game/rules/math';
 
 /** The squad walks toward −z, so the road exists mostly ahead of the line (last gate ≈ 155 m). */
@@ -27,6 +37,12 @@ const TRACK_START = -TRACK_AHEAD_M;
 
 /** Gates further than this are hidden: 8 full gate frames is 56 draw calls for nothing. */
 const GATE_VISIBLE_AHEAD_M = 46;
+
+interface GateMaterials {
+  readonly post: MeshStandardMaterial;
+  readonly cap: MeshStandardMaterial;
+  readonly glow: MeshBasicMaterial;
+}
 
 interface GateMarker {
   readonly z: number;
@@ -49,6 +65,11 @@ export class Environment {
   private readonly verge = new Group();
   private silhouette: InstancedMesh | null = null;
   private readonly textured: MeshStandardMaterial[] = [];
+  /** Gate polarities (+ / −): built once and shared by every frame and every level. */
+  private readonly gateMaterials = new Map<string, GateMaterials>();
+  /** One paper texture per operator string; "+5" appears on many gates. */
+  private readonly signTextures = new Map<string, CanvasTexture>();
+  private stone: MeshStandardMaterial | null = null;
 
   constructor() {
     this.root.name = 'environment';
@@ -178,8 +199,11 @@ export class Environment {
   }
 
   /**
-   * A gate: two thick posts, a crossbar with real depth, and a banner plate that faces the
-   * squad (+z). The plate must NOT be rotated 180° — a plane turned around shows mirrored text.
+   * A gate is a portal, not a signboard: two posts at ±2.20 m, a crossbeam at 3.74 m, and the
+   * two torn-paper sheets hanging from the beam's underside at 2.75 m — above the tallest
+   * helmet, so the squad walks *under* the gate instead of through the artwork. Every dimension
+   * comes from `GATE_SPEC`, and `tests/gate-spec.test.ts` holds the clearances against the real
+   * soldier height and the real wedge width.
    */
   setGates(gates: readonly GateMarker[]): void {
     this.gateGroup.clear();
@@ -188,64 +212,78 @@ export class Environment {
     for (const gate of gates) {
       const group = new Group();
       group.position.z = gate.z;
+      group.name = `gate@${gate.z.toFixed(1)}`;
+
+      // The beam is what turns two posts into one portal; it must be added before the sheets so
+      // the sheets' 0.02 m drop reads as hanging *from* it.
+      const beam = new Mesh(
+        new BoxGeometry(GATE_SPEC.beamW, GATE_SPEC.beamH, GATE_SPEC.beamD),
+        this.stoneMaterial(),
+      );
+      beam.position.set(0, GATE_SPEC.beamY, 0);
+      beam.castShadow = true;
+      beam.receiveShadow = true;
+      group.add(beam);
+
       ([[-1, gate.ops[0]], [1, gate.ops[1]]] as const).forEach(([side, op]) => {
         const plus = op.startsWith('+');
-        const accent = plus ? 0x3ec48b : 0xff6a5a;
-        const accentDeep = plus ? 0x1f8f60 : 0xc93a2c;
+        const mats = this.gateMaterialsFor(plus);
+
+        const base = new Mesh(
+          new BoxGeometry(GATE_SPEC.baseW, GATE_SPEC.baseH, GATE_SPEC.baseD),
+          this.stoneMaterial(),
+        );
+        base.position.set(side * GATE_SPEC.postX, GATE_SPEC.baseH / 2, 0);
+        base.castShadow = true;
+        base.receiveShadow = true;
 
         const post = new Mesh(
-          new BoxGeometry(0.26, 2.5, 0.26),
-          new MeshStandardMaterial({
-            color: accent,
-            emissive: accentDeep,
-            emissiveIntensity: 0.85,
-            roughness: 0.55,
-          }),
+          new BoxGeometry(GATE_SPEC.postW, GATE_SPEC.postH, GATE_SPEC.postD),
+          mats.post,
         );
-        post.position.set(side * 1.62, 1.25, 0);
+        post.position.set(side * GATE_SPEC.postX, GATE_SPEC.postH / 2, 0);
         post.castShadow = true;
         post.receiveShadow = true;
 
-        const cap = new Mesh(
-          new BoxGeometry(0.4, 0.14, 0.4),
-          new MeshStandardMaterial({ color: 0xf6efe2, roughness: 0.7 }),
-        );
-        cap.position.set(side * 1.62, 2.57, 0);
+        const cap = new Mesh(new BoxGeometry(0.42, 0.12, 0.42), mats.cap);
+        cap.position.set(side * GATE_SPEC.postX, GATE_SPEC.postH + 0.06, 0);
+        cap.castShadow = true;
 
-        const bar = new Mesh(
-          new BoxGeometry(1.7, 0.16, 0.2),
-          new MeshStandardMaterial({ color: accent, roughness: 0.6, emissive: accentDeep, emissiveIntensity: 0.4 }),
-        );
-        bar.position.set(side * 0.9, 2.42, 0);
-        bar.castShadow = true;
+        // Diagonal strut from the post into the beam: three depth cues on one silhouette
+        // (post, strut, beam) read as a frame from a 38° orthographic camera.
+        const brace = new Mesh(new BoxGeometry(0.92, 0.1, 0.1), mats.post);
+        brace.position.set(side * (GATE_SPEC.postX - 0.44), GATE_SPEC.beamY - 0.22, 0);
+        brace.rotation.z = side * -0.6;
+        brace.castShadow = true;
 
-        const plate = new Mesh(
-          new PlaneGeometry(1.66, 0.78),
+        // The sheet leans back 18° at the top: its normal then points 20° off the camera axis
+        // instead of 38°, which is the difference between 79 % and 94 % of the glyph height.
+        const sheet = new Mesh(
+          new PlaneGeometry(GATE_SPEC.signW, GATE_SPEC.signH),
           new MeshBasicMaterial({
-            map: labelTexture(op),
+            map: this.signTexture(op),
             transparent: true,
             side: DoubleSide,
             depthWrite: false,
             toneMapped: false,
           }),
         );
-        plate.position.set(side * 0.9, 1.86, 0.11);
+        sheet.position.set(side * GATE_SPEC.signX, signCentreY, 0.06);
+        sheet.rotation.x = -MathUtils.degToRad(GATE_SPEC.signTiltDeg);
+        sheet.name = `gate-sign${op}`;
 
-        // Ground glow: the outcome's colour spills onto the road under the gate.
-        const glow = new Mesh(
-          new PlaneGeometry(1.6, 0.6),
-          new MeshBasicMaterial({ color: accent, transparent: true, opacity: 0.22, blending: AdditiveBlending, depthWrite: false }),
-        );
+        // Ground glow: the outcome's colour spills onto the road under its own half of the gate.
+        const glow = new Mesh(new PlaneGeometry(1.7, 0.68), mats.glow);
         glow.rotation.x = -Math.PI / 2;
-        glow.position.set(side * 0.9, 0.03, 0);
+        glow.position.set(side * GATE_SPEC.signX, 0.03, 0.1);
 
-        group.add(post, cap, bar, plate, glow);
+        group.add(base, post, cap, brace, sheet, glow);
       });
 
       // The line where the question opens for this gate.
       const line = new Mesh(
         new PlaneGeometry(CONFIG.world.roadWidthM - 0.4, 0.2),
-        new MeshBasicMaterial({ color: 0xffc25c, transparent: true, opacity: 0.6, blending: AdditiveBlending }),
+        new MeshBasicMaterial({ color: 0xffc25c, transparent: true, opacity: 0.55, blending: AdditiveBlending }),
       );
       line.rotation.x = -Math.PI / 2;
       line.position.set(0, 0.03, 0.4);
@@ -254,6 +292,105 @@ export class Environment {
       this.gateGroup.add(group);
       this.gateNodes.push({ group, z: gate.z });
     }
+  }
+
+  /** Shared stone for bases + beams: one material, no per-gate allocation. */
+  private stoneMaterial(): MeshStandardMaterial {
+    this.stone ??= new MeshStandardMaterial({ color: 0x2b2444, roughness: 0.92, metalness: 0 });
+    return this.stone;
+  }
+
+  /** Post colour is the choice itself (green = adds, red = costs), so it stays semantic. */
+  private gateMaterialsFor(plus: boolean): GateMaterials {
+    const key = plus ? 'plus' : 'minus';
+    const cached = this.gateMaterials.get(key);
+    if (cached) return cached;
+    const accent = plus ? 0x3ec48b : 0xff6a5a;
+    const accentDeep = plus ? 0x1f8f60 : 0xc93a2c;
+    const made: GateMaterials = {
+      post: new MeshStandardMaterial({
+        color: accent,
+        emissive: accentDeep,
+        emissiveIntensity: 0.55,
+        roughness: 0.5,
+      }),
+      cap: new MeshStandardMaterial({ color: 0xf6efe2, roughness: 0.7 }),
+      glow: new MeshBasicMaterial({
+        color: accent,
+        transparent: true,
+        opacity: 0.2,
+        blending: AdditiveBlending,
+        depthWrite: false,
+      }),
+    };
+    this.gateMaterials.set(key, made);
+    return made;
+  }
+
+  private signTexture(op: string): CanvasTexture {
+    const cached = this.signTextures.get(op);
+    if (cached) return cached;
+    const made = labelTexture(op);
+    this.signTextures.set(op, made);
+    return made;
+  }
+
+  /**
+   * Debug probe for the gate contract: the numbers e2e asserts, read from the live scene rather
+   * than from a copy of the spec. `visible` counts frames currently inside the cull window.
+   */
+  gateProbe(): {
+    gates: number;
+    visible: number;
+    meshes: number;
+    visibleMeshes: number;
+    postX: number;
+    openingM: number;
+    signBottomM: number;
+    headClearanceM: number;
+    shoulderClearanceM: number;
+    signGapM: number;
+  } {
+    let meshes = 0;
+    let visibleMeshes = 0;
+    let visible = 0;
+    for (const { group } of this.gateNodes) {
+      let own = 0;
+      group.traverse((o) => {
+        if ((o as Mesh).isMesh) own++;
+      });
+      meshes += own;
+      if (group.visible) {
+        visible++;
+        visibleMeshes += own;
+      }
+    }
+    return {
+      gates: this.gateNodes.length,
+      visible,
+      meshes,
+      visibleMeshes,
+      postX: GATE_SPEC.postX,
+      openingM: gateOpeningM,
+      signBottomM,
+      headClearanceM,
+      shoulderClearanceM,
+      signGapM,
+    };
+  }
+
+  /**
+   * World z of the gate currently closest to the squad, or null when every frame is culled.
+   * Used by the view's projection probe: the gate's *screen* size is the honest readability
+   * number, and only a live camera can produce it.
+   */
+  nearestGateZ(): number | null {
+    let best: number | null = null;
+    for (const { group, z } of this.gateNodes) {
+      if (!group.visible) continue;
+      if (best === null || z > best) best = z;
+    }
+    return best;
   }
 
   /** Clone a loaded prop prototype along the verge (barrels/crates). */
@@ -377,30 +514,65 @@ function noiseTexture(base: string, speck: string, density: number): CanvasTextu
   return texture;
 }
 
-/** Gate label texture: the operator, drawn once on a canvas so the gate text is readable. */
+/**
+ * Gate label texture: the shipped torn-paper banner, redrawn for a 1.4 × 0.86 m sheet.
+ *
+ * Three details keep it from reading as a UI card floating in the world: a torn bottom edge
+ * (deterministic saw pattern — no randomness, so screenshots are reproducible), the semantic
+ * accent strip across the top, and a hairline crease shadow that makes the sheet look bent.
+ */
 function labelTexture(op: string): CanvasTexture {
+  const W = 384;
+  const H = 236;
   const canvas = document.createElement('canvas');
-  canvas.width = 320;
-  canvas.height = 148;
+  canvas.width = W;
+  canvas.height = H;
   const ctx = canvas.getContext('2d');
   if (ctx) {
-    ctx.clearRect(0, 0, 320, 148);
-    // torn-paper banner: keep the shipped visual language (paper sheet + accent strip)
-    ctx.fillStyle = 'rgba(253,248,238,0.96)';
+    ctx.clearRect(0, 0, W, H);
+
+    // Paper body: rounded top corners, saw-toothed bottom (12 teeth, fixed depths).
+    const top = 22;
+    const bodyBottom = H - 32;
     ctx.beginPath();
-    ctx.roundRect(6, 22, 308, 104, 20);
+    ctx.moveTo(8, top + 18);
+    ctx.quadraticCurveTo(8, top, 26, top);
+    ctx.lineTo(W - 26, top);
+    ctx.quadraticCurveTo(W - 8, top, W - 8, top + 18);
+    ctx.lineTo(W - 8, bodyBottom);
+    for (let i = 1; i <= 12; i++) {
+      const x = W - 8 - ((W - 16) * i) / 12;
+      const y = bodyBottom + (i % 2 === 0 ? 22 : 6) - (i === 12 ? 12 : 0);
+      ctx.lineTo(x, Math.min(H - 4, y));
+    }
+    ctx.closePath();
+    ctx.fillStyle = 'rgba(253,248,238,0.97)';
     ctx.fill();
+
+    // Crease: a soft diagonal band, so the sheet does not look like flat white vinyl.
+    const crease = ctx.createLinearGradient(0, top, W, bodyBottom);
+    crease.addColorStop(0, 'rgba(27,24,48,0)');
+    crease.addColorStop(0.52, 'rgba(27,24,48,0.07)');
+    crease.addColorStop(0.56, 'rgba(27,24,48,0.02)');
+    crease.addColorStop(1, 'rgba(27,24,48,0)');
+    ctx.fillStyle = crease;
+    ctx.fill();
+
+    // Semantic accent strip: green adds, red costs.
     ctx.fillStyle = op.startsWith('+') ? '#3ec48b' : '#ff6a5a';
     ctx.beginPath();
-    ctx.roundRect(6, 22, 308, 14, [20, 20, 0, 0]);
+    ctx.roundRect(8, top, W - 16, 20, [18, 18, 0, 0]);
     ctx.fill();
+
+    // The operator itself, sized to the sheet: 1.5 m wide means ~200 px on a portrait phone.
     ctx.fillStyle = '#1b1830';
-    ctx.font = '800 66px "Baloo 2", system-ui, sans-serif';
+    ctx.font = '800 104px "Baloo 2", system-ui, sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(op, 160, 88);
+    ctx.fillText(op, W / 2, 130);
   }
   const texture = new CanvasTexture(canvas);
   texture.colorSpace = SRGBColorSpace;
+  texture.anisotropy = 4;
   return texture;
 }

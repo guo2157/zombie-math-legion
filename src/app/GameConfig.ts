@@ -51,6 +51,12 @@ export const CONFIG = {
     maxRendered: 64,
     /** one round per soldier, capped */
     maxVolley: 64,
+    /**
+     * Helmet height of the rigged soldier, and the number every overhead object must clear
+     * (`src/world/gateSpec.ts`). It is the silhouette contract from CAMERA_AND_SCALE_SPEC §5,
+     * not a rendering knob.
+     */
+    soldierHeightM: 2.5,
   },
 
   camera: {

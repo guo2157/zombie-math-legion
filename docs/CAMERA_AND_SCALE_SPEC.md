@@ -248,7 +248,7 @@ cos(52°) = 0.6157；390×844 视口下 1 个『视角米』 = 68.06 CSS px。
 | 3 | `Environment.ts` 常量 | `TRACK_BEHIND_M = 40 / TRACK_AHEAD_M = 170` 与 `CONFIG.world.trackBehindM = 30 / trackAheadM = 80` 双重定义且数值不同 | Phase 3 统一为 CONFIG，删本地常量 |
 | 4 | 相机 | 正交 52 度与需求书的透视 25～35 度不一致 | 待用户裁定（§0） |
 | 5 | 角色 | 僵尸占屏 9.9%，低于 14% 目标 | Phase 3（§5.3） |
-| 6 | 纵深 | 正交导致纵深偏平，门的可穿过感不足 | Phase 5 正式门模型 + §0 决策 |
+| 6 | 纵深 | 正交导致纵深偏平，门的可穿过感不足 | **Phase 5 已修**：4.12 m 门洞 + 3.74 m 跨顶梁 + 纸牌抬高到 2.75 m，队伍从门下走过（见 `docs/PHASE_REPORT.md` Phase 5） |
 
 ---
 

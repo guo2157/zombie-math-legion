@@ -204,6 +204,8 @@ export interface DebugFacade {
   setLevel(index: number): void;
   setArmy(army: number): void;
   inspect(): ReturnType<GameView['inspect']>;
+  /** Gate-contract probe: opening width, sheet height, clearances. */
+  gates(): ReturnType<GameView['gates']>;
   /** Debug only: put the five zombie silhouettes on one line. Returns how many were placed. */
   showHorde(kinds?: readonly string[]): number;
   clearHorde(): void;
@@ -258,6 +260,7 @@ const facade: DebugFacade = {
   setLevel: (index) => game.startLevel(index),
   setArmy: (army) => game.debugSetArmy(army),
   inspect: () => view.inspect(),
+  gates: () => view.gates(),
   showHorde: (kinds) => view.showHorde(kinds as Parameters<GameView['showHorde']>[0]),
   clearHorde: () => view.clearHorde(),
   measure: (heightM = 2.5) => {

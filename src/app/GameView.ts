@@ -7,6 +7,9 @@ import { Lighting } from '../engine/Lighting';
 import { Environment } from '../engine/Environment';
 import { SquadView } from '../entities/Squad';
 import { SoldierView, type SoldierState } from '../entities/SoldierView';
+import { Vector3 } from 'three';
+import { CONFIG } from './GameConfig';
+import { GATE_SPEC, sheetPoint } from '../world/gateSpec';
 import type { GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { ZombieView } from '../entities/ZombieView';
 import { ZombieRigView } from '../entities/ZombieRigView';
@@ -261,6 +264,49 @@ export class GameView {
   }
 
   /** Debug: what is actually in the graph and what survives frustum culling. */
+  /**
+   * Gate-contract probe: `Environment.gateProbe` plus the live on-screen rectangle of the
+   * nearest gate's right-hand paper sheet. The rectangle is projected through the real camera,
+   * so `h` is the number that decides whether an operator is readable — not a cosine estimate.
+   */
+  gates(): ReturnType<Environment['gateProbe']> & {
+    nearestZ: number | null;
+    headY: number | null;
+    sheet: { x: number; y: number; w: number; h: number } | null;
+  } {
+    const probe = this.environment.gateProbe();
+    const z = this.environment.nearestGateZ();
+    if (z === null) return { ...probe, nearestZ: null, headY: null, sheet: null };
+
+    const cam = this.camera.camera;
+    const rect = this.renderer.gl.domElement.getBoundingClientRect();
+    const toCss = (x: number, y: number, zz: number): { x: number; y: number } => {
+      const p = new Vector3(x, y, zz).project(cam);
+      return { x: (p.x * 0.5 + 0.5) * rect.width, y: (0.5 - p.y * 0.5) * rect.height };
+    };
+    const halfH = GATE_SPEC.signH / 2;
+    const halfW = GATE_SPEC.signW / 2;
+    const topEdge = sheetPoint(1, halfH);
+    const bottomEdge = sheetPoint(1, -halfH);
+    const top = toCss(topEdge.x, topEdge.y, z + topEdge.dz);
+    const bottom = toCss(bottomEdge.x, bottomEdge.y, z + bottomEdge.dz);
+    const centre = sheetPoint(1, 0);
+    const left = toCss(centre.x - halfW, centre.y, z + centre.dz);
+    const right = toCss(centre.x + halfW, centre.y, z + centre.dz);
+    return {
+      ...probe,
+      nearestZ: z,
+      /** screen row of the tallest soldier's helmet, same projection, same frame */
+      headY: toCss(this.game.state.squadX, CONFIG.army.soldierHeightM, this.game.state.squadZ).y,
+      sheet: {
+        x: left.x,
+        y: top.y,
+        w: right.x - left.x,
+        h: bottom.y - top.y,
+      },
+    };
+  }
+
   inspect(): { meshes: number; visible: number; inFrustum: number; names: string[]; halfWidth: number } {
     let meshes = 0;
     let visible = 0;
