@@ -370,12 +370,10 @@ def main():
         export_materials='EXPORT',
         export_skins=True,
         export_def_bones=False,
-        export_animations=True,
-        export_animation_mode='ACTIONS',
-        export_force_sampling=True,
-        export_frame_step=1,
-        export_optimize_animation_size=True,
-        export_anim_slide_to_zero=True,
+        # NO BAKED CLIPS (2026-12-11): the requirement is that animation lives in code, not in
+        # a GLB produced by Blender. Geometry + the 13-bone skeleton are exported; every pose is
+        # computed at runtime by `src/entities/rigPose.ts`.
+        export_animations=False,
         export_cameras=False,
         export_lights=False,
         export_draco_mesh_compression_enable=True,

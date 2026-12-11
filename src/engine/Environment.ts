@@ -393,7 +393,10 @@ export class Environment {
     return best;
   }
 
-  /** Clone a loaded prop prototype along the verge (barrels/crates). */
+  /**
+   * Clone a prototype along the verge. Unused since the Poly Haven props were dropped in favour
+   * of `addVerge('crate' | 'barrel')`; kept for callers that still have a scene graph to place.
+   */
   addProp(proto: Object3D, x: number, z: number, scale = 1, rotationY = 0): void {
     const instance = proto.clone(true);
     instance.position.set(x, 0, z);
@@ -410,7 +413,7 @@ export class Environment {
    * Procedural verge dressing: dead trees and rocks. Cheap low-poly stand-ins with the same
    * silhouette language as the horde wall, so the road does not read as a bare corridor.
    */
-  addVerge(kind: 'tree' | 'rock', x: number, z: number, scale = 1, rotationY = 0): void {
+  addVerge(kind: 'tree' | 'rock' | 'crate' | 'barrel', x: number, z: number, scale = 1, rotationY = 0): void {
     const group = new Group();
     if (kind === 'tree') {
       const bark = new MeshStandardMaterial({ color: 0x3a3050, roughness: 1 });
@@ -429,7 +432,7 @@ export class Environment {
         branch.castShadow = true;
         group.add(branch);
       }
-    } else {
+    } else if (kind === 'rock') {
       const rock = new Mesh(
         new IcosahedronGeometry(0.65, 0),
         new MeshStandardMaterial({ color: 0x39315c, roughness: 0.95, flatShading: true }),
@@ -439,6 +442,50 @@ export class Environment {
       rock.castShadow = true;
       rock.receiveShadow = true;
       group.add(rock);
+    } else if (kind === 'crate') {
+      // Boarded crate, built from two boxes and three slats: no imported asset, no texture.
+      // (Poly Haven was dropped from the runtime entirely — see ASSETS_LICENSE §1.3.)
+      const wood = new MeshStandardMaterial({ color: 0x6b4a2f, roughness: 0.95 });
+      const slat = new MeshStandardMaterial({ color: 0x8a6238, roughness: 0.9 });
+      const box = new Mesh(new BoxGeometry(0.92, 0.92, 0.92), wood);
+      box.position.y = 0.46;
+      box.castShadow = true;
+      box.receiveShadow = true;
+      group.add(box);
+      for (const [yy, rot] of [
+        [0.22, 0.28],
+        [0.7, -0.22],
+      ] as const) {
+        const plank = new Mesh(new BoxGeometry(1.0, 0.14, 0.06), slat);
+        plank.position.set(0, yy, 0.47);
+        plank.rotation.z = rot;
+        plank.castShadow = true;
+        group.add(plank);
+      }
+    } else {
+      // Oil drum: red body, two dark hoops, a lid rim. Three cylinders, no map.
+      const body = new Mesh(
+        new CylinderGeometry(0.32, 0.32, 0.92, 12),
+        new MeshStandardMaterial({ color: 0xb8442f, roughness: 0.55, metalness: 0.15 }),
+      );
+      body.position.y = 0.46;
+      body.castShadow = true;
+      body.receiveShadow = true;
+      group.add(body);
+      for (const yy of [0.26, 0.66] as const) {
+        const hoop = new Mesh(
+          new CylinderGeometry(0.335, 0.335, 0.08, 12),
+          new MeshStandardMaterial({ color: 0x2a2440, roughness: 0.7 }),
+        );
+        hoop.position.y = yy;
+        group.add(hoop);
+      }
+      const lid = new Mesh(
+        new CylinderGeometry(0.3, 0.3, 0.06, 12),
+        new MeshStandardMaterial({ color: 0x8f3324, roughness: 0.6 }),
+      );
+      lid.position.y = 0.95;
+      group.add(lid);
     }
     group.position.set(x, 0, z);
     group.scale.setScalar(scale);

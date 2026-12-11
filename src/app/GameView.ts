@@ -13,8 +13,19 @@ import { GATE_SPEC, sheetPoint } from '../world/gateSpec';
 import type { GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { ZombieView } from '../entities/ZombieView';
 import { ZombieRigView } from '../entities/ZombieRigView';
+import { HordeView } from '../entities/HordeView';
+import { CombatFx } from '../entities/CombatFx';
 import { ZOMBIE_SPECS, type ZombieKind } from '../entities/ZombieVariants';
 import { AssetManager } from '../core/AssetManager';
+
+const CHARACTER_URLS = [
+  './models/characters/soldier.glb',
+  './models/characters/zombies/walker.glb',
+  './models/characters/zombies/runner.glb',
+  './models/characters/zombies/brute.glb',
+  './models/characters/zombies/bucket.glb',
+  './models/characters/zombies/shooter.glb',
+];
 
 export interface ViewOptions {
   readonly canvas: HTMLCanvasElement;
@@ -36,6 +47,10 @@ export class GameView {
   readonly environment: Environment;
   readonly squad: SquadView;
   readonly zombies: ZombieView;
+  /** The simulated horde, mirrored from `game.combat` every frame. */
+  readonly horde: HordeView;
+  /** Bullets, foe bullets and the muzzle flash. */
+  readonly fx: CombatFx;
   readonly assets: AssetManager;
   /** Non-null once all five zombie GLBs are in; until then the procedural horde draws. */
   private zombiesRig: ZombieRigView | null = null;
@@ -57,9 +72,17 @@ export class GameView {
     this.environment = new Environment();
     this.squad = new SquadView();
     this.zombies = new ZombieView();
+    this.horde = new HordeView();
+    this.fx = new CombatFx();
     this.assets = new AssetManager(this.renderer.gl, opts.base ?? './');
 
-    this.scene.levelRoot.add(this.environment.root, this.squad.group, this.zombies.group);
+    this.scene.levelRoot.add(
+      this.environment.root,
+      this.squad.group,
+      this.zombies.group,
+      this.horde.group,
+      this.fx.group,
+    );
     this.scene.persistentRoot.add(this.lighting.root);
 
     this.dressVerge();
@@ -118,10 +141,13 @@ export class GameView {
     }
   }
 
-  /** Load the environment props; failures are logged, never fatal. */
+  /**
+   * Warm the character assets. There are no environment props to load any more: Poly Haven was
+   * dropped from the runtime, and the drums/crates on the verge are built by
+   * `Environment.addVerge('barrel' | 'crate')` out of primitives.
+   */
   async warmupAssets(): Promise<{ loaded: string[]; failed: string[] }> {
-    const urls = ['./models/props/barrel_01.glb', './models/props/crate_01.glb'];
-    const result = await this.assets.loadAll(urls);
+    const result = { loaded: [] as string[], failed: [] as string[] };
     // The soldier is not a prop: adding it to `urls` would send it through `placeProps`.
     void this.assets
       .loadGLTF('./models/characters/soldier.glb')
@@ -131,21 +157,26 @@ export class GameView {
       );
     // The horde is the same idea: five GLBs, all-or-nothing, the procedural set stays on failure.
     void this.attachZombies();
-    for (const url of result.loaded) {
-      const gltf = await this.assets.loadGLTF(url);
-      if (url.includes('barrel')) this.placeProps(gltf.scene, 8, 0.9);
-      else this.placeProps(gltf.scene, 5, 1.6, 6.5);
-    }
+    this.dressProps();
     return result;
   }
 
-  /** Deterministic verge dressing: same layout on every run, no RNG in the render path. */
-  private placeProps(proto: import('three').Object3D, count: number, scale: number, offset = 0): void {
-    for (let i = 0; i < count; i++) {
+  /**
+   * Deterministic prop layout: same drum/crate positions on every run, no RNG in the render path.
+   * Sizes are metres, matching the 5 m road; the props sit just outside the kerb.
+   */
+  private dressProps(): void {
+    for (let i = 0; i < 8; i++) {
       const side = i % 2 === 0 ? -1 : 1;
-      const z = -(7 + offset + i * 12); // props sit ahead of the line (−z)
+      const z = -(7 + i * 12);
       const x = side * (2.62 + ((i * 7) % 3) * 0.12);
-      this.environment.addProp(proto, x, z, scale * (0.9 + ((i * 5) % 4) * 0.06), (i * 1.7) % 6.283);
+      this.environment.addVerge('barrel', x, z, 0.9 * (0.9 + ((i * 5) % 4) * 0.06), (i * 1.7) % 6.283);
+    }
+    for (let i = 0; i < 5; i++) {
+      const side = i % 2 === 0 ? -1 : 1;
+      const z = -(13.5 + i * 12);
+      const x = side * (2.62 + ((i * 3) % 3) * 0.12);
+      this.environment.addVerge('crate', x, z, 1.1 * (0.9 + ((i * 5) % 4) * 0.06), (i * 1.7) % 6.283);
     }
   }
 
@@ -184,6 +215,8 @@ export class GameView {
       const rig = new ZombieRigView(gltfs);
       this.scene.levelRoot.add(rig.group);
       this.zombiesRig = rig;
+      // The horde the player fights is the same five rigs; swap the placeholder bodies out.
+      this.horde.useRig(gltfs);
     } catch (err: unknown) {
       console.warn('[zombies] rigged horde unavailable, keeping placeholder', err);
     }
@@ -194,11 +227,38 @@ export class GameView {
     return this.zombiesRig?.debugSample() ?? null;
   }
 
+  /**
+   * Combat probe: what the simulation spawned vs. what is actually in the scene graph, plus
+   * the bullet instances on screen. `rendered` lagging `zombies` is a rendering bug, and this
+   * is the number the E2E asserts so "no zombies on screen" cannot pass silently again.
+   */
+  combatView(): {
+    zombies: number;
+    rendered: number;
+    rigged: boolean;
+    shots: number;
+    foes: number;
+    flash: boolean;
+  } {
+    const probe = this.fx.probe;
+    return {
+      zombies: this.game.combat.zombies.filter((z) => !z.dead).length,
+      rendered: this.horde.count,
+      rigged: this.horde.usingRig,
+      shots: probe.shots,
+      foes: probe.foes,
+      flash: probe.flash,
+    };
+  }
+
   /** Phase to clip. Combat clips land properly in Phase 4; these are the honest stand-ins. */
   private stateForPhase(phase: Phase): SoldierState {
     switch (phase) {
       case 'marching':
         return 'walk';
+      case 'battle':
+        // The finale: the wedge has halted at the line and is firing into the horde.
+        return 'shoot';
       case 'clear':
       case 'won':
         return 'shoot';
@@ -238,6 +298,12 @@ export class GameView {
     // The showcase horde animates under the same freeze rule as the squad.
     this.zombiesRig?.update(s.phase === 'question' || s.paused ? 0 : dt);
 
+    // The live horde and the firefight, mirrored from the simulation. Same freeze rule: a
+    // question sheet stops the walk cycles and the bullets alike, because the sim stops too.
+    const combatDt = s.phase === 'question' || s.paused ? 0 : dt;
+    this.horde.sync(this.game.combat, s.squadZ, combatDt);
+    this.fx.sync(this.game.combat, s.squadZ, s.squadX);
+
     this.renderer.gl.render(this.scene.scene, this.camera.camera);
   }
 
@@ -257,8 +323,9 @@ export class GameView {
       squad: this.squad.count,
       gates: this.game.state.gatesTotal,
       assets: {
-        loaded: ['barrel_01', 'crate_01'].filter((k) => this.assets.statusOf(`./models/props/${k}.glb`).state === 'ready').length,
-        failed: ['barrel_01', 'crate_01'].filter((k) => this.assets.statusOf(`./models/props/${k}.glb`).state === 'failed').length,
+        // Character GLBs only — the environment no longer loads any file.
+        loaded: CHARACTER_URLS.filter((u) => this.assets.statusOf(u).state === 'ready').length,
+        failed: CHARACTER_URLS.filter((u) => this.assets.statusOf(u).state === 'failed').length,
       },
     };
   }
@@ -360,6 +427,8 @@ export class GameView {
     this.zombies.dispose();
     this.zombiesRig?.dispose();
     this.zombiesRig = null;
+    this.horde.dispose();
+    this.fx.dispose();
     this.environment.dispose();
     this.lighting.dispose();
     this.assets.dispose();

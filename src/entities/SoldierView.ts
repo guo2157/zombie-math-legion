@@ -1,36 +1,32 @@
-import { AnimationMixer, Group, LoopOnce, LoopRepeat } from 'three';
-import type { AnimationAction, AnimationClip, SkinnedMesh } from 'three';
+import { Group } from 'three';
+import type { SkinnedMesh } from 'three';
 import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
 import type { GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { CONFIG } from '../app/GameConfig';
 import { pxToM } from '../world/Units';
 import { FORM, type Slot } from '../game/rules/formation';
+import { RigDriver } from './RigDriver';
+import type { PoseState } from './rigPose';
 
 /**
  * The rigged squad.
  *
- * The GLB is one 200-triangle skinned mesh, 13 bones, six clips. Every man is a
- * `SkeletonUtils.clone` of it: `Object3D.clone` keeps a reference to the first man's skeleton,
- * so all 64 would replay one bone buffer and move as a single body.
+ * The GLB is one 200-triangle skinned mesh with 13 bones and **no animation clips**: animation
+ * has to be computed in code, not baked by Blender. Each man therefore owns a `RigDriver` that
+ * writes joint angles from `rigPose.poseFor(state, t)`.
  *
  * Three choices are deliberate:
  *
- *  - one `AnimationMixer` per man, but only the nearest `FULL_RATE_SLOTS` tick at 60 Hz; the rest
- *    use a 30 Hz accumulator. In an orthographic close-in camera the front rank is what the
- *    player actually watches, so the rate tier is by slot, not by distance.
- *  - `frustumCulled = false`, because a skinned mesh's bounding sphere is its bind pose and the
- *    death clip leaves the body well outside it - men would blink out mid-animation.
- *  - `castShadow` stays false for now: each skinned mesh is its own draw call and the shadow pass
- *    would repeat all of them. Contact shadows come back with the Phase 7 budget pass.
+ *  - `SkeletonUtils.clone` per man: `Object3D.clone` shares the first skeleton, so all 64 would
+ *    move as one body;
+ *  - `frustumCulled = false`: a skinned mesh's bounding sphere is its bind pose, and a fallen man
+ *    leaves it;
+ *  - the front rank updates at the full frame rate, the rest at 30 Hz — in an orthographic
+ *    close-in camera the front rank is what the player watches.
  */
 
-export type SoldierState = 'idle' | 'walk' | 'run' | 'shoot' | 'hurt' | 'death';
+export type SoldierState = PoseState;
 
-/** Clip names as exported from Blender (`tools/blender-soldier.py`). */
-const STATES: readonly SoldierState[] = ['idle', 'walk', 'run', 'shoot', 'hurt', 'death'];
-
-/** Cross-fade duration between locomotion states. */
-const FADE_S = 0.15;
 /** Slots nearest the player's eye that animate at the full frame rate. */
 const FULL_RATE_SLOTS = 24;
 const FAR_INTERVAL_S = 1 / 30;
@@ -39,11 +35,10 @@ const STRIDE_SKEW_S = 0.137;
 
 interface Soldier {
   readonly root: import('three').Object3D;
-  readonly bone: import('three').Bone | null;
-  readonly mixer: AnimationMixer;
-  readonly actions: Map<SoldierState, AnimationAction>;
+  readonly driver: RigDriver;
   readonly slot: number;
-  state: SoldierState;
+  /** Local animation clock, seconds. */
+  t: number;
   /** Carried dt for the 30 Hz tier. */
   pending: number;
 }
@@ -56,8 +51,6 @@ export class SoldierView {
 
   constructor(gltf: GLTF) {
     this.group.name = 'squad-rigged';
-    const clips = new Map<string, AnimationClip>();
-    for (const clip of gltf.animations) clips.set(clip.name, clip);
 
     for (let i = 0; i < CONFIG.army.maxRendered; i++) {
       const root = cloneSkinned(gltf.scene);
@@ -73,31 +66,13 @@ export class SoldierView {
         }
       });
 
-      const mixer = new AnimationMixer(root);
-      const actions = new Map<SoldierState, AnimationAction>();
-      for (const name of STATES) {
-        const clip = clips.get(name);
-        if (!clip) continue;
-        const action = mixer.clipAction(clip);
-        action.setEffectiveWeight(0);
-        actions.set(name, action);
-      }
-      // Rest in idle so the first visible frame is a standing man, not the bind pose.
-      const idle = actions.get('idle');
-      if (idle) {
-        idle.reset().play();
-        idle.setEffectiveWeight(1);
-      }
-
-      let bone: import('three').Bone | null = null;
-      root.traverse((o) => {
-        const b = o as import('three').Bone;
-        // GLTFLoader runs node names through `sanitizeNodeName`, which strips the dot: the
-        // Blender bone `thigh.L` arrives as `thighL`. Match on the stem, not the exact name.
-        if (!bone && b.isBone && /^thigh/i.test(b.name)) bone = b;
+      this.pool.push({
+        root,
+        driver: new RigDriver(root),
+        slot: i,
+        t: i * STRIDE_SKEW_S,
+        pending: 0,
       });
-
-      this.pool.push({ root, bone, mixer, actions, slot: i, state: 'idle', pending: 0 });
       this.group.add(root);
     }
   }
@@ -112,11 +87,9 @@ export class SoldierView {
     return this.active;
   }
 
-  /** The squad shares one clip; per-man variation is phase skew, not different animations. */
+  /** Every man shares one state; per-man variation is phase skew, not a different animation. */
   setState(next: SoldierState): void {
-    if (this.state === next) return;
     this.state = next;
-    for (let i = 0; i < this.active; i++) this.transition(this.pool[i]!, next);
   }
 
   setVisible(visible: boolean): void {
@@ -132,22 +105,19 @@ export class SoldierView {
     for (let i = 0; i < n; i++) {
       const soldier = this.pool[i]!;
       const slot = slots[i]!;
-      // forward is -z, so ranks behind the apex sit at larger z
-      soldier.root.position.set(
-        centreM + pxToM(slot.x),
-        0,
-        squadZM + pxToM(slot.y - FORM.apexY),
-      );
-      if (i >= this.active) {
-        soldier.root.visible = true;
-        this.transition(soldier, this.state);
-      }
+      // forward is -z, so ranks behind the apex sit at larger z. y belongs to the driver (bob).
+      soldier.root.position.x = centreM + pxToM(slot.x);
+      soldier.root.position.z = squadZM + pxToM(slot.y - FORM.apexY);
+      soldier.root.visible = true;
+
       if (i < FULL_RATE_SLOTS) {
-        soldier.mixer.update(dt);
+        soldier.t += dt;
+        soldier.driver.apply(this.state, soldier.t, dt);
       } else {
         soldier.pending += dt;
         if (soldier.pending >= FAR_INTERVAL_S) {
-          soldier.mixer.update(soldier.pending);
+          soldier.t += soldier.pending;
+          soldier.driver.apply(this.state, soldier.t, soldier.pending);
           soldier.pending = 0;
         }
       }
@@ -157,56 +127,28 @@ export class SoldierView {
   }
 
   /**
-   * Read-only probe for tests and the debug facade: how many men, which clip, and the first
-   * man's left thigh quaternion. Bone values changing between two calls is the only cheap proof
-   * that the mixers are actually running (a screen diff needs a GPU we do not have here).
+   * Read-only probe for tests and the debug facade: how many men, which state, and the first
+   * man's left-thigh quaternion. Bone values changing between two calls is the cheap proof that
+   * the pose driver runs (a screen diff needs a GPU we do not have here).
    */
-  debugSample(): { ready: boolean; count: number; state: SoldierState; thigh: number[] } {
+  debugSample(): {
+    ready: boolean;
+    count: number;
+    state: SoldierState;
+    thigh: number[];
+    joints: number;
+  } {
     const first = this.pool[0];
-    const q = first?.bone?.quaternion;
     return {
       ready: this.ready,
       count: this.active,
       state: this.state,
-      thigh: q ? [q.x, q.y, q.z, q.w] : [],
+      thigh: first?.driver.thighQuaternion() ?? [],
+      joints: first?.driver.joints ?? 0,
     };
   }
 
-  private transition(soldier: Soldier, next: SoldierState): void {
-    if (soldier.state === next) return;
-    const from = soldier.actions.get(soldier.state);
-    const to = soldier.actions.get(next);
-    soldier.state = next;
-    if (!to) return;
-
-    const duration = to.getClip().duration || 1;
-    to.reset();
-    to.setEffectiveTimeScale(1);
-    to.setEffectiveWeight(1);
-    to.time = (soldier.slot * STRIDE_SKEW_S) % duration;
-
-    if (next === 'death') {
-      // Death holds its last frame; cross-fading into it would blend the pose away again.
-      to.setLoop(LoopOnce, 1);
-      to.clampWhenFinished = true;
-      to.play();
-      to.fadeIn(FADE_S);
-      from?.fadeOut(FADE_S);
-      return;
-    }
-
-    to.setLoop(LoopRepeat, Infinity);
-    to.clampWhenFinished = false;
-    to.play();
-    if (from) from.crossFadeTo(to, FADE_S, false);
-    else to.fadeIn(FADE_S);
-  }
-
   dispose(): void {
-    for (const soldier of this.pool) {
-      soldier.mixer.stopAllAction();
-      soldier.mixer.uncacheRoot(soldier.root);
-    }
     this.pool.length = 0;
     this.active = 0;
     this.group.clear();

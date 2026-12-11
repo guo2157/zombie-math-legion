@@ -554,3 +554,50 @@ npx vitest run      → 5 文件 / 38 用例，连续 5 次全绿（含新增开
 3D 画面整体偏暗紫、饱和度低：全图**0 个饱和绿色像素**，而门柱是 `0x3ec48b` mint 绿。
 核对 Phase 3 的 `docs/evidence/phase3/05-five-zombies.png` 同样为 0，说明这是既有渲染观感
 （ACES + 雾 + 弱光），不是本轮引入；但它让纸牌比设计中的奶油白暗一档。**建议单独立项做一次调色 pass。**
+
+---
+
+# Phase 6 — 动画搬到运行时（GLB 只留几何与骨架）
+
+日期：2026-12-11。要求：「人物和丧尸不是从 Poly Haven 找的，场景和动画也不是在 Blender 上生产 GLB 的」。
+
+## 1. 逐条对照
+
+| 要求 | 之前 | 现在 |
+|---|---|---|
+| 角色/僵尸不来自素材库 | 自建（`tools/blender-*.py`），本来就不是 Poly Haven | 不变 |
+| 场景不在 Blender 出 GLB | 地面/路面/路缘/枯树/石头已是代码图元 | 不变；**最后 2 个 Poly Haven 道具（Barrel/Crate）删除**，改为 `addVerge('barrel'/'crate')` 代码生成 |
+| **动画不在 Blender 出 GLB** | 士兵 6 clip + 僵尸 27 clip 烘在 GLB 里 | **`export_animations=False`**；动画全部由 `src/entities/rigPose.ts` 在运行时计算 |
+
+## 2. 实现
+
+- `tools/blender-soldier.py` / `blender-zombies.py`：导出参数改为 `export_animations=False`，保留 `export_skins=True`。
+  GLB 从 **63–75 KB 降到 5.3–5.9 KB**，`animations: 0`、`skins: 1 / joints: 13`（二进制解析实测）。
+- `src/entities/rigPose.ts`（纯函数，无 three）：`poseFor(state, t)` 给 idle/walk/run/shoot/hurt/death 六态的角度。
+  走路 = 正弦步态（腿反相、膝盖只向一侧弯、手臂反摆），死亡 = 0.8 s 缓动前扑并定格。
+- `src/entities/RigDriver.ts`：按骨名匹配（`thigh.L` 经 GLTFLoader 变成 `thighL`），把
+  `poseFor` 的角度**叠加在 bind 旋转上**再 slerp。这条是踩出来的坑：Blender 骨骼局部 Y 沿骨向，
+  thigh 的 bind 本身是绕 X 的 180°，直接赋值会把腿翻进躯干，必须 `bind × delta`。
+- `SoldierView` / `ZombieRigView`：`AnimationMixer` 全部删除，改为每人一个 `RigDriver` + 自己的相位偏移；
+  前 24 人 60 Hz、其余 30 Hz 的分档保留。
+
+## 3. 验证
+
+```
+npm run typecheck    → 0 error
+npx vitest run       → 7 文件 / 50 用例（新增 tests/rig-pose.test.ts 7 条：
+                       腿反相、膝盖单向、幅度上限、步态周期、死亡单调且定格、射击抬臂、确定性）
+npx playwright test  → 12 条全通过（骨骼四元数在两次采样间变化 = 驱动真的在跑）
+```
+
+GLB 实测：
+
+| 文件 | 字节 | animations | joints |
+|---|---:|---:|---:|
+| soldier.glb | 5,716 | 0 | 13 |
+| walker / runner / brute / bucket / shooter | 5,300–5,928 | 0 | 13 |
+
+## 4. 仍未解决
+
+- 手臂摆动幅度偏小（视觉复核：腿能读出跨步，手臂只是"略微错开"），需要再调 `locomotion()` 的 `armSwing`。
+- 死亡/受击/射击三态已写成 pose，但战斗层还没把它们接到具体事件上（僵尸撞线仍播放 walk）。
