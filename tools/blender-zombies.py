@@ -26,6 +26,8 @@ import sys
 import bpy
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, 'tools'))
+import procedural_textures as pt  # noqa: E402  (needs sys.path first)
 OUT_DIR = os.path.join(ROOT, 'public', 'models', 'characters', 'zombies')
 
 COLOR_LAYER = 'Col'
@@ -111,6 +113,19 @@ def tube(name, centre, radius, height, colour):
 
 
 # --------------------------------------------------------------------- walker
+def zone_for(colour):
+    """Nearest palette colour → atlas zone. Reads the module-level constants set per variant."""
+    # This file's palette is only SKIN / CLOTH / METAL; metal covers both gear and helmet zones,
+    # and the atlas patterns for those two are close enough to share.
+    refs = {'cloth': CLOTH, 'skin': SKIN, 'gear': METAL, 'helmet': METAL}
+    best, dist = 'cloth', 1e9
+    for name, ref in refs.items():
+        d = sum((colour[i] - ref[i]) ** 2 for i in range(3))
+        if d < dist:
+            best, dist = name, d
+    return best
+
+
 def capsule(name, centre, size, colour, sides=10):
     """A box spec turned into an organic capsule.
 
@@ -573,16 +588,24 @@ def build_body(parts):
             _, name, bone, centre, size, colour = part
             # Boxes are capsules now: the authored (centre, size) table still decides the extent,
             # but the cross-section is round, so a zombie reads as a body rather than a crate.
-            made.append((capsule('p_' + name, centre, size, colour), bone))
+            objp = capsule('p_' + name, centre, size, colour)
+            pt.assign_uv(objp, zone_for(colour))
+            made.append((objp, bone))
         elif shape == 'ball':
             _, name, bone, centre, radius, colour = part
-            made.append((ball('p_' + name, centre, radius, colour), bone))
+            objp = ball('p_' + name, centre, radius, colour)
+            pt.assign_uv(objp, zone_for(colour))
+            made.append((objp, bone))
         elif shape == 'tube':
             _, name, bone, centre, radius, height, colour = part
-            made.append((tube('p_' + name, centre, radius, height, colour), bone))
+            objp = tube('p_' + name, centre, radius, height, colour)
+            pt.assign_uv(objp, zone_for(colour))
+            made.append((objp, bone))
         else:  # 'tube_forward'
             _, name, bone, centre, radius, length, colour = part
-            made.append((tube_forward('p_' + name, centre, radius, length, colour), bone))
+            objp = tube_forward('p_' + name, centre, radius, length, colour)
+            pt.assign_uv(objp, zone_for(colour))
+            made.append((objp, bone))
 
     for obj, bone in made:
         vg = obj.vertex_groups.new(name=bone)
@@ -623,11 +646,32 @@ def apply_vertex_colour_material(body):
     bsdf.inputs['Metallic'].default_value = 0.0
     if 'Specular IOR Level' in bsdf.inputs:
         bsdf.inputs['Specular IOR Level'].default_value = 0.2
+    base_img, normal_img = pt.build_maps(name_base='ZombieBase', name_normal='ZombieNormal')
+
+    tex = nodes.new('ShaderNodeTexImage')
+    tex.image = base_img
+    tex.location = (-520, 80)
+    ntex = nodes.new('ShaderNodeTexImage')
+    ntex.image = normal_img
+    ntex.location = (-520, -200)
+    ntex.image.colorspace_settings.name = 'Non-Color'
+    nmap = nodes.new('ShaderNodeNormalMap')
+    nmap.location = (-260, -200)
+    nmap.inputs['Strength'].default_value = 1.2
+    links.new(ntex.outputs['Color'], nmap.inputs['Color'])
+    links.new(nmap.outputs['Normal'], bsdf.inputs['Normal'])
+
     attr = nodes.new('ShaderNodeVertexColor')
     attr.layer_name = COLOR_LAYER
-    attr.location = (-260, 0)
+    attr.location = (-520, -420)
 
-    links.new(attr.outputs['Color'], bsdf.inputs['Base Color'])
+    mix = nodes.new('ShaderNodeMixRGB')
+    mix.blend_type = 'MULTIPLY'
+    mix.location = (-60, 40)
+    mix.inputs['Fac'].default_value = 1.0
+    links.new(attr.outputs['Color'], mix.inputs['Color1'])
+    links.new(tex.outputs['Color'], mix.inputs['Color2'])
+    links.new(mix.outputs['Color'], bsdf.inputs['Base Color'])
     links.new(bsdf.outputs['BSDF'], out.inputs['Surface'])
 
     body.data.materials.append(mat)
@@ -674,7 +718,7 @@ def export_one(kind, bones, parts, clips):
         export_apply=False,          # must stay False: applying modifiers destroys the skin
         export_yup=True,
         export_normals=True,
-        export_texcoords=False,
+        export_texcoords=True,
         export_vertex_color='ACTIVE',
         export_all_vertex_colors=False,
         export_materials='EXPORT',

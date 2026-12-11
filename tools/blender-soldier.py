@@ -21,6 +21,8 @@ import sys
 import bpy
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, 'tools'))
+import procedural_textures as pt  # noqa: E402  (needs sys.path first)
 OUT = os.path.join(ROOT, 'public', 'models', 'characters', 'soldier.glb')
 
 COLOR_LAYER = 'Col'
@@ -181,6 +183,24 @@ def build_armature():
     return obj
 
 
+# Which atlas zone each palette colour lives in (see tools/procedural_textures.py).
+ZONE_OF = {
+    'cloth': CLOTH,
+    'skin': SKIN,
+    'gear': GEAR,
+    'helmet': HELMET,
+}
+
+
+def zone_for(colour):
+    best, dist = 'cloth', 1e9
+    for name, ref in ZONE_OF.items():
+        d = sum((colour[i] - ref[i]) ** 2 for i in range(3))
+        if d < dist:
+            best, dist = name, d
+    return best
+
+
 # ------------------------------------------------------------------ body parts
 PARTS = [
     # name,        bone,          p0 / centre,             p1 / size,               colour
@@ -233,23 +253,35 @@ def build_body():
     made = []
     for name, bone, p0, p1, colour in PARTS:
         r0, r1, depth, sides = TUBE[name]
-        made.append((tube('p_' + name, p0, p1, r0, r1, colour, sides=sides, depth=depth), bone))
+        part = tube('p_' + name, p0, p1, r0, r1, colour, sides=sides, depth=depth)
+        pt.assign_uv(part, zone_for(colour))
+        made.append((part, bone))
 
     for name, bone, centre, size, colour in BOOTS:
-        made.append((box('p_' + name, centre, size, colour), bone))
+        part = box('p_' + name, centre, size, colour)
+        pt.assign_uv(part, zone_for(colour))
+        made.append((part, bone))
 
     # Hands: a sphere at the wrist reads as a fist at 40 px, a box reads as a brick.
-    made.append((ball('p_hand.L', (0.232, -0.055, 1.225), 0.046, SKIN), 'lowerarm.L'))
-    made.append((ball('p_hand.R', (-0.232, -0.055, 1.225), 0.046, SKIN), 'lowerarm.R'))
+    for hand, bone in (
+        (ball('p_hand.L', (0.232, -0.055, 1.225), 0.046, SKIN), 'lowerarm.L'),
+        (ball('p_hand.R', (-0.232, -0.055, 1.225), 0.046, SKIN), 'lowerarm.R'),
+    ):
+        pt.assign_uv(hand, 'skin')
+        made.append((hand, bone))
 
     # Skull, jaw, helmet shell, brim. The jaw keeps the face from being a beach ball; the brim
     # is the silhouette cue the whole squad is recognised by.
-    made.append((ball('p_head', (0, -0.005, 2.09), 0.125, SKIN, subdivisions=2,
-                      scale=(0.94, 1.02, 1.16)), 'head'))
-    made.append((box('p_jaw', (0, -0.05, 1.995), (0.115, 0.115, 0.07), SKIN), 'head'))
-    made.append((ball('p_helmet', (0, 0.005, 2.19), 0.142, HELMET, subdivisions=2,
-                      scale=(1.0, 1.04, 0.86)), 'head'))
-    made.append((box('p_brim', (0, -0.075, 2.105), (0.235, 0.295, 0.026), HELMET), 'head'))
+    for part, zone in (
+        (ball('p_head', (0, -0.005, 2.09), 0.125, SKIN, subdivisions=2,
+              scale=(0.94, 1.02, 1.16)), 'skin'),
+        (box('p_jaw', (0, -0.05, 1.995), (0.115, 0.115, 0.07), SKIN), 'skin'),
+        (ball('p_helmet', (0, 0.005, 2.19), 0.142, HELMET, subdivisions=2,
+              scale=(1.0, 1.04, 0.86)), 'helmet'),
+        (box('p_brim', (0, -0.075, 2.105), (0.235, 0.295, 0.026), HELMET), 'helmet'),
+    ):
+        pt.assign_uv(part, zone)
+        made.append((part, 'head'))
 
     for obj, bone in made:
         vg = obj.vertex_groups.new(name=bone)
@@ -292,11 +324,35 @@ def apply_vertex_colour_material(body):
     bsdf.inputs['Metallic'].default_value = 0.0
     if 'Specular IOR Level' in bsdf.inputs:
         bsdf.inputs['Specular IOR Level'].default_value = 0.2
+    base_img, normal_img = pt.build_maps()
+
+    tex = nodes.new('ShaderNodeTexImage')
+    tex.image = base_img
+    tex.location = (-520, 80)
+    ntex = nodes.new('ShaderNodeTexImage')
+    ntex.image = normal_img
+    ntex.location = (-520, -200)
+    ntex.image.colorspace_settings.name = 'Non-Color'
+    nmap = nodes.new('ShaderNodeNormalMap')
+    nmap.location = (-260, -200)
+    nmap.inputs['Strength'].default_value = 1.2
+    links.new(ntex.outputs['Color'], nmap.inputs['Color'])
+    links.new(nmap.outputs['Normal'], bsdf.inputs['Normal'])
+    links.new(tex.outputs['Color'], bsdf.inputs['Base Color'])
+
+    # COLOR_0 keeps the palette; glTF multiplies it onto baseColorTexture at runtime, so the
+    # texture only has to carry weave / stains / pores, not the role colour.
     attr = nodes.new('ShaderNodeVertexColor')
     attr.layer_name = COLOR_LAYER
     attr.location = (-260, 0)
 
-    links.new(attr.outputs['Color'], bsdf.inputs['Base Color'])
+    mix = nodes.new('ShaderNodeMixRGB')
+    mix.blend_type = 'MULTIPLY'
+    mix.location = (-60, 40)
+    mix.inputs['Fac'].default_value = 1.0
+    links.new(attr.outputs['Color'], mix.inputs['Color1'])
+    links.new(tex.outputs['Color'], mix.inputs['Color2'])
+    links.new(mix.outputs['Color'], bsdf.inputs['Base Color'])
     links.new(bsdf.outputs['BSDF'], out.inputs['Surface'])
 
     body.data.materials.append(mat)
@@ -446,7 +502,7 @@ def main():
         export_apply=False,          # must stay False: applying modifiers destroys the skin
         export_yup=True,
         export_normals=True,
-        export_texcoords=False,
+        export_texcoords=True,
         export_vertex_color='ACTIVE',
         export_all_vertex_colors=False,
         export_materials='EXPORT',
