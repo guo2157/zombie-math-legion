@@ -315,7 +315,16 @@ export interface DebugFacade {
    */
   crates(): {
     gate: number;
-    list: Array<{ hp: number; maxHp: number; broken: boolean; x: number; y: number }>;
+    list: Array<{
+      gate: number;
+      hp: number;
+      maxHp: number;
+      broken: boolean;
+      missed: boolean;
+      x: number;
+      y: number;
+      z: number;
+    }>;
     rendered: number;
     shards: { active: boolean; count: number; sample: [number, number, number] | null };
     burst: { x: number; y: number; z: number; visible: boolean } | null;
@@ -385,13 +394,16 @@ const facade: DebugFacade = {
   },
   playSfx: (name) => audio.playNow(name as Parameters<typeof audio.playNow>[0]),
   crates: () => ({
-    gate: game.combat.crateGate,
+    gate: game.combat.liveCrates[0]?.gate ?? -1,
     list: game.combat.crates.map((c) => ({
+      gate: c.gate,
       hp: c.hp,
       maxHp: c.maxHp,
       broken: c.broken,
+      missed: c.missed,
       x: c.x,
       y: c.y,
+      z: c.z,
     })),
     rendered: view.crates.visibleCount,
     shards: view.crates.shardProbe,

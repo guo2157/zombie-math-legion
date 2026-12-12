@@ -1,14 +1,18 @@
 /**
- * The mystery crate — one box standing somewhere on the road, no number on it.
+ * The mystery crates standing on the road — blank wooden boxes that have to be shot open before
+ * their arithmetic exists.
  *
  * The scene only mirrors the simulation: `CombatSim` owns position, armour and the break; this
- * class owns the box, the hit wobble, and the shards it leaves behind. Position comes through
- * `Units.laneX`, and z through the gate the sim says the crate belongs to, so "the crate you can
- * see" and "the crate you can hit" are the same crate.
+ * class owns the boxes, the hit wobble, and the shards they leave behind. A crate's x and z come
+ * straight from the sim (x is random per crate, z is the gate's own road position), so "the crate
+ * you can see" and "the crate you can hit" are the same crate.
  *
  * The face is deliberately blank: the operator is revealed by the question sheet, not painted on
  * the wood. The only marking is a stencilled "?" band, which reads as "shoot me to find out"
  * rather than as a number the player is supposed to walk under.
+ *
+ * A crate is never a wall: the squad walks past it at full speed, and one that is still standing
+ * when it falls behind the squad simply leaves the road — missed, not blocked.
  */
 
 import {
@@ -24,13 +28,16 @@ import {
   type Texture,
 } from 'three';
 import type { Crate } from '../game/rules/crates';
-import { laneX, pxToM, screenYToWorldZ } from '../world/Units';
+import { laneX, pxToM } from '../world/Units';
 
 const CRATE_SIZE = {
   w: pxToM(44),
   h: pxToM(52),
   d: pxToM(46),
 } as const;
+
+/** How many crates can be on the road at once (the next one is armed a gate early). */
+const MAX_LIVE = 4;
 
 /** Shards spawned when a crate breaks. Pooled: one InstancedMesh, one draw call. */
 const SHARD_COUNT = 16;
@@ -80,21 +87,27 @@ function crateTexture(): CanvasTexture {
   return tex;
 }
 
+interface CrateSlot {
+  mesh: Mesh;
+  /** gate currently shown in this slot, −1 when the slot is idle */
+  gate: number;
+  /** last world position, kept for the burst when the crate breaks */
+  x: number;
+  z: number;
+}
+
 export class CrateView {
   readonly group = new Group();
 
-  private readonly mesh: Mesh;
+  private readonly slots: CrateSlot[] = [];
   private readonly faceMaterial: MeshStandardMaterial;
   private readonly plainMaterial: MeshStandardMaterial;
   private readonly shards: InstancedMesh;
   private readonly shardDummy = new Object3D();
-  /** Per-shard velocity + age, parallel arrays — no allocation per frame. */
+  /** Per-shard velocity + position, parallel arrays — no allocation per frame. */
   private readonly shardVel = new Float32Array(SHARD_COUNT * 3);
   private readonly shardPos = new Float32Array(SHARD_COUNT * 3);
   private shardClock = -1;
-  private lastX = 0;
-  private lastY = 0;
-  private lastZ = 0;
 
   constructor() {
     this.group.name = 'crates';
@@ -116,12 +129,16 @@ export class CrateView {
       this.faceMaterial,
       this.plainMaterial,
     ];
-    this.mesh = new Mesh(new BoxGeometry(CRATE_SIZE.w, CRATE_SIZE.h, CRATE_SIZE.d), faces);
-    this.mesh.name = 'crate';
-    this.mesh.castShadow = true;
-    this.mesh.receiveShadow = true;
-    this.mesh.visible = false;
-    this.group.add(this.mesh);
+    const geometry = new BoxGeometry(CRATE_SIZE.w, CRATE_SIZE.h, CRATE_SIZE.d);
+    for (let i = 0; i < MAX_LIVE; i++) {
+      const mesh = new Mesh(geometry, faces);
+      mesh.name = `crate${i}`;
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      mesh.visible = false;
+      this.group.add(mesh);
+      this.slots.push({ mesh, gate: -1, x: 0, z: 0 });
+    }
 
     this.shards = new InstancedMesh(
       // 0.22 m, not 0.09: at 4.75 m from the camera a 9 cm cube is under two pixels — the
@@ -143,55 +160,58 @@ export class CrateView {
   }
 
   /**
-   * Mirror the simulation. The crate's own legacy (x, y) comes from the sim — it is random —
-   * and is converted by the same `laneX` / `screenYToWorldZ` the bullets use, so the box the
-   * player sees and the box the volley hits cannot drift apart.
+   * Mirror the simulation. Crates are world objects: their z is fixed, and their screen y is
+   * re-derived by the sim every step from how far ahead of the squad they are.
    */
-  sync(crates: readonly Crate[], squadZ: number, scale = 1): void {
-    const crate = crates[0];
-    if (!crate) {
-      this.mesh.visible = false;
-      return;
+  sync(crates: readonly Crate[], scale = 1): void {
+    const live = crates.filter((c) => !c.broken && !c.missed);
+    const used = new Set<number>();
+
+    for (const crate of live) {
+      // Prefer a slot already showing this gate, so the box does not jump between meshes.
+      let index = this.slots.findIndex((s, i) => s.gate === crate.gate && !used.has(i));
+      if (index < 0) index = this.slots.findIndex((_, i) => !used.has(i));
+      if (index < 0) break;
+      const slot = this.slots[index]!;
+      used.add(index);
+
+      slot.gate = crate.gate;
+      slot.x = laneX(crate.x);
+      // World z straight from the sim: the crate stands at the gate's own road position.
+      slot.z = crate.z;
+      slot.mesh.visible = true;
+      slot.mesh.scale.setScalar(scale);
+
+      // A struck crate leans off-axis for a frame or two: cheap, and it is the only hit
+      // feedback that survives at phone scale.
+      const kick = crate.flash > 0 ? 0.1 : 0;
+      slot.mesh.rotation.z = kick;
+      slot.mesh.rotation.y = 0.06;
+      const damaged = 1 - crate.hp / crate.maxHp;
+      slot.mesh.position.set(
+        slot.x,
+        (CRATE_SIZE.h / 2) * scale * (1 - damaged * 0.06),
+        slot.z,
+      );
     }
 
-    const broken = crate.hp <= 0 || crate.broken;
-    this.lastX = laneX(crate.x);
-    // The crate's own legacy y, through the same mapping the bullets and the horde use. Using
-    // the gate's z instead put the box 3.85 m away from where the volley could actually reach
-    // it, so the crate looked unshootable while the sim was hitting it.
-    this.lastZ = screenYToWorldZ(crate.y, squadZ);
-
-    if (broken) {
-      this.mesh.visible = false;
-      return;
+    // Idle slots: hide, and forget which gate they were showing.
+    for (let i = 0; i < this.slots.length; i++) {
+      if (used.has(i)) continue;
+      const slot = this.slots[i]!;
+      slot.mesh.visible = false;
+      slot.gate = -1;
     }
-    if (this.shardClock >= 0) this.stopShards();
-
-    this.mesh.visible = true;
-    this.mesh.scale.setScalar(scale);
-    // A struck crate leans off-axis for a frame or two: cheap, and it is the only hit feedback
-    // that survives at phone scale.
-    const kick = crate.flash > 0 ? 0.1 : 0;
-    this.mesh.rotation.z = kick;
-    this.mesh.rotation.y = 0.06;
-    const damaged = 1 - crate.hp / crate.maxHp;
-    this.mesh.position.set(
-      this.lastX,
-      (CRATE_SIZE.h / 2) * scale * (1 - damaged * 0.06),
-      this.lastZ,
-    );
-    this.lastY = this.mesh.position.y;
   }
 
   /**
-   * Scatter the pooled shards from the crate's last position.
+   * Scatter the pooled shards from where a crate was standing.
    *
-   * Public because the sim disarms the gate on the same step it breaks the crate — the view
-   * never observes a broken crate, so it cannot notice the transition by diffing. `Game` reports
-   * the break and the view plays the burst from where the box was standing.
+   * Public because the sim marks the crate broken on the same step it reports the break — the
+   * view would otherwise never observe a live→broken transition for that crate. `Game` reports
+   * the break and the view plays the burst at the crate's last known spot.
    */
   burstAt(x: number, z: number): void {
-    this.mesh.visible = false;
     this.burst(x, z);
   }
 
@@ -201,7 +221,7 @@ export class CrateView {
       const a = (i / SHARD_COUNT) * Math.PI * 2;
       const speed = 1.6 + (i % 4) * 0.45;
       this.shardPos[i * 3] = x;
-      this.shardPos[i * 3 + 1] = this.lastY;
+      this.shardPos[i * 3 + 1] = CRATE_SIZE.h / 2;
       this.shardPos[i * 3 + 2] = z;
       this.shardVel[i * 3] = Math.cos(a) * speed;
       this.shardVel[i * 3 + 1] = 2.6 + (i % 3) * 0.5;
@@ -244,11 +264,15 @@ export class CrateView {
     }
     for (let i = 0; i < SHARD_COUNT; i++) {
       const k = i * 3;
-      this.shardVel[k + 1] -= 9.8 * dt;
-      this.shardPos[k] += this.shardVel[k]! * dt;
-      this.shardPos[k + 1] += this.shardVel[k + 1]! * dt;
-      this.shardPos[k + 2] += this.shardVel[k + 2]! * dt;
-      this.shardDummy.position.set(this.shardPos[k]!, Math.max(0.05, this.shardPos[k + 1]!), this.shardPos[k + 2]!);
+      this.shardVel[k + 1] = this.shardVel[k + 1]! - 9.8 * dt;
+      this.shardPos[k] = this.shardPos[k]! + this.shardVel[k]! * dt;
+      this.shardPos[k + 1] = this.shardPos[k + 1]! + this.shardVel[k + 1]! * dt;
+      this.shardPos[k + 2] = this.shardPos[k + 2]! + this.shardVel[k + 2]! * dt;
+      this.shardDummy.position.set(
+        this.shardPos[k]!,
+        Math.max(0.05, this.shardPos[k + 1]!),
+        this.shardPos[k + 2]!,
+      );
       this.shardDummy.rotation.set(this.shardClock * 6 + i, this.shardClock * 4 + i, 0);
       this.shardDummy.scale.setScalar(1 - t * 0.5);
       this.shardDummy.updateMatrix();
@@ -259,7 +283,7 @@ export class CrateView {
 
   /** How many crate meshes the last `sync` left visible — read by the debug probe. */
   get visibleCount(): number {
-    return this.mesh.visible ? 1 : 0;
+    return this.slots.reduce((n, s) => n + (s.mesh.visible ? 1 : 0), 0);
   }
 
   /** Shard probe: are the break pieces on screen right now? */
@@ -274,12 +298,15 @@ export class CrateView {
   }
 
   clear(): void {
-    this.mesh.visible = false;
+    for (const slot of this.slots) {
+      slot.mesh.visible = false;
+      slot.gate = -1;
+    }
     this.stopShards();
   }
 
   dispose(): void {
-    this.mesh.geometry.dispose();
+    for (const slot of this.slots) slot.mesh.geometry.dispose();
     this.faceMaterial.map?.dispose();
     this.faceMaterial.dispose();
     this.plainMaterial.dispose();

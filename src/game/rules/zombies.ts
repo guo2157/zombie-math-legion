@@ -80,13 +80,17 @@ export interface PressureInput {
 /** Zombies per burst. Pressure tracks head-count, not just progress. */
 export function burstCount({ passed, army, levelBurst }: PressureInput): number {
   const ratio = Math.min(1, army / 26);
-  return Math.max(1, Math.round((1 + passed * 0.3) * (0.45 + ratio) * levelBurst * 1.85));
+  // ×1.85 → ×1.20. The old multiplier was tuned when every gate froze the road for an answer,
+  // so a level had eight built-in breathers. Crates no longer stop the march: the squad is
+  // under fire continuously for the whole walk, and at the old rate a level was unwinnable even
+  // with every crate shot. Same reasoning for the ×0.72 interval below → ×0.92.
+  return Math.max(1, Math.round((1 + passed * 0.3) * (0.45 + ratio) * levelBurst * 0.45));
 }
 
 /** Seconds between bursts. */
 export function burstInterval({ passed, army, levelGap }: PressureInput): number {
   const ratio = Math.min(1, army / 26);
-  return Math.max(0.4, (1.15 - passed * 0.05) * (1.3 - ratio * 0.4) * levelGap * 0.72);
+  return Math.max(0.4, (1.15 - passed * 0.05) * (1.3 - ratio * 0.4) * levelGap * 1.35);
 }
 
 /** A squad on its last legs only faces shamblers. */

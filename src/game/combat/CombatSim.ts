@@ -17,8 +17,9 @@ import {
 } from '../rules/zombies';
 import { squadSlots, squadCenter } from '../rules/formation';
 import { tradeAtLine, lineBreached, LEGACY_LINE_Y } from '../rules/line';
-import { crateAt, makeCrate, type Crate } from '../rules/crates';
+import { crateAt, makeCrate, CRATE, type Crate } from '../rules/crates';
 import type { LevelDef } from '../LevelManager';
+import { PX_TO_M } from '../../app/GameConfig';
 
 /**
  * The combat simulation. Pure module: no three.js, no DOM, no clock — `Game` drives it with
@@ -82,6 +83,10 @@ export interface CombatContext {
   readonly army: number;
   /** player lane position in legacy px (180 = road centre) */
   readonly squadPx: number;
+  /** squad apex in legacy px y — the anchor every road object's screen y is measured from */
+  readonly squadPxY: number;
+  /** squad world z (negative: it walks toward −z) */
+  readonly squadZ: number;
   readonly levelIndex: number;
   readonly level: LevelDef;
   readonly passed: number;
@@ -105,6 +110,8 @@ export interface CombatResult {
   foeShots: number;
   /** crates shot open this step, by side — the only way a gate's operator is ever applied */
   crateBreaks: { index: number; side: 0 | 1 }[];
+  /** crates the squad walked past without opening: no question, no head-count change */
+  crateMisses: number[];
 }
 
 function filterInPlace<T>(list: T[], keep: (item: T) => boolean): void {
@@ -115,6 +122,14 @@ function filterInPlace<T>(list: T[], keep: (item: T) => boolean): void {
   }
   list.length = w;
 }
+
+/**
+ * How far past the squad a crate has to be before it counts as missed (legacy px).
+ *
+ * One crate face: once its centre is level with the front rank the box is behind the guns and
+ * unreachable anyway, so this is the last frame at which it can still be opened.
+ */
+const CRATE_PASS_PX = CRATE.halfHPx;
 
 /** Deterministic RNG for tests (mulberry32); the game itself uses `Math.random`. */
 export function mulberry32(seed: number): () => number {
@@ -131,18 +146,10 @@ export function mulberry32(seed: number): () => number {
 export class CombatSim {
   readonly zombies: ZombieEntity[] = [];
   /**
-   * The crates standing at the current gate, if any. They are the gate: a crate has to be shot
-   * open before its operator exists for the player at all, so a squad that walks past while
-   * firing at the horde leaves a gate unclaimed.
+   * Every crate still standing on the road ahead of the squad. A crate is scenery, not a toll
+   * gate: it never stops the march, and one the squad walks past is gone for good.
    */
   readonly crates: Crate[] = [];
-  /** gate index the live crates belong to, or −1 when none are armed */
-  crateGate = -1;
-  /**
-   * Which half of the gate's pair this crate will reveal. Drawn when the crate is armed,
-   * because a blank crate cannot let the player pick: the operator is a reveal, not a sign.
-   */
-  private crateSide: 0 | 1 = 0;
   readonly bullets: Bullet[] = [];
   readonly foes: FoeBullet[] = [];
   /** Muzzle-flash timer, read by the view. */
@@ -169,26 +176,27 @@ export class CombatSim {
   }
 
   /**
-   * Put the two crates for gate `index` on the road. Re-arming a gate that is already armed is
-   * a no-op, so callers can invoke this every frame while the squad is inside the trigger window.
+   * Put gate `index`'s crate on the road at world z `z`. Idempotent — the run calls it once when
+   * the crate comes into range, and calling it again is a no-op.
    */
-  armGate(index: number, hp?: number): void {
-    if (this.crateGate === index) return;
-    this.crates.length = 0;
-    this.crates.push(makeCrate(this.rng, hp));
-    this.crateSide = this.rng() < 0.5 ? 0 : 1;
-    this.crateGate = index;
+  armGate(index: number, z: number, hp?: number): void {
+    if (this.crates.some((c) => c.gate === index)) return;
+    this.crates.push(makeCrate(this.rng, index, z, hp));
   }
 
-  /** Take the crates away (the gate was claimed or walked past). */
-  disarmGate(): void {
+  /** Forget every crate (level change). */
+  clearCrates(): void {
     this.crates.length = 0;
-    this.crateGate = -1;
+  }
+
+  /** Crates still standing, nearest first — the HUD and the view both want this order. */
+  get liveCrates(): readonly Crate[] {
+    return this.crates.filter((c) => !c.broken && !c.missed);
   }
 
   /** New level: clear the field and pre-seed the road (legacy `seedHorde`). */
   reset(levelIndex: number, level: LevelDef, army: number): void {
-    this.disarmGate();
+    this.clearCrates();
     this.zombies.length = 0;
     this.bullets.length = 0;
     this.foes.length = 0;
@@ -338,7 +346,7 @@ export class CombatSim {
    * frame a gate opens its question the volley still fires (it runs before the gate check in
    * the legacy update), but nothing else moves.
    */
-  step(dt: number, ctx: CombatContext, halted = false, holdHorde = false): CombatResult {
+  step(dt: number, ctx: CombatContext, halted = false): CombatResult {
     const result: CombatResult = {
       army: ctx.army,
       kills: 0,
@@ -349,6 +357,7 @@ export class CombatSim {
       volleys: 0,
       foeShots: 0,
       crateBreaks: [],
+      crateMisses: [],
     };
 
     for (const c of this.crates) c.flash = Math.max(0, c.flash - dt);
@@ -361,12 +370,18 @@ export class CombatSim {
     }
     if (halted) return result;
 
-    // Standing at an unbroken crate is a hold, not a breather the horde walks through: the road
-    // freezes exactly like it does for a question sheet, but the squad keeps firing, because the
-    // crates are what has to be shot. Without this, halting to aim cost two soldiers per gate.
-    if (holdHorde) {
-      this.stepBullets(result, dt);
-      return result;
+    // Crates are anchored to the road, so their hit boxes have to be re-derived from how far
+    // ahead of the squad they currently are. A crate the squad has walked level with is gone:
+    // the march never stops for one, so missing it is a real loss rather than a delay.
+    for (const c of this.crates) {
+      if (c.broken || c.missed) continue;
+      // Screen y grows downward: a crate still ahead of the squad has y < apex, and it is only
+      // missed once it has drifted past the front rank (y > apex + half a face).
+      c.y = ctx.squadPxY + (c.z - ctx.squadZ) / PX_TO_M;
+      if (c.y > ctx.squadPxY + CRATE_PASS_PX) {
+        c.missed = true;
+        result.crateMisses.push(c.gate);
+      }
     }
 
     if (!ctx.battle) {
@@ -470,7 +485,9 @@ export class CombatSim {
         crate.flash = 0.12;
         if (crate.hp <= 0 && !crate.broken) {
           crate.broken = true;
-          result.crateBreaks.push({ index: this.crateGate, side: this.crateSide });
+          // The operator is a reveal: the crate is blank, so the half of the gate's pair is
+          // drawn here, at the moment of the break, not by where the squad happens to stand.
+          result.crateBreaks.push({ index: crate.gate, side: this.rng() < 0.5 ? 0 : 1 });
         }
         continue;
       }

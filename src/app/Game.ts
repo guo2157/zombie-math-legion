@@ -23,6 +23,8 @@ export interface GameEvents {
   question: Question | null;
   level: { index: number; startingArmy: number; gates: readonly GateDef[]; def: LevelDef };
   gatesPassed: number;
+  /** A crate was walked past without being opened: no question, no head-count change. */
+  crateMissed: number;
   score: number;
   paused: boolean;
   outcome: 'clear' | 'won' | 'lost';
@@ -65,19 +67,23 @@ export class Game {
   private readonly ledger = new ScoreLedger();
   private readonly defs: readonly LevelDef[];
   private bonus = 0;
-  /** Seconds the squad has stood at an unbroken crate; the grace before the side is forced. */
-  private crateClock = 0;
-  /** Pending gate waiting out CRATE_BREAK_HOLD so the shards are seen before the sheet. */
+  /** Gate whose crate was just shot open, waiting out CRATE_BREAK_HOLD before its sheet. */
   private breakGate = -1;
   private breakSide: 0 | 1 = 0;
   private breakClock = 0;
+  /** Crates already placed on this level's road, so each is armed exactly once. */
+  private armed = new Set<number>();
   /** The horde, the bullets and the hits — pure logic, driven from `step`. */
   readonly combat = new CombatSim();
   /**
-   * Legacy battle trigger: the last gate starts at y = −160 − 410·7 and the clash begins
-   * once it passes y = 640 — i.e. after the squad has walked 800 + 410·7 = 3670 px.
+   * Battle trigger: the finale starts once the squad has walked past the last crate.
+   *
+   * Derived from the level's own gate count, not from the legacy eight-gate road. The old
+   * constant (`800 + 410·7`) assumed eight crates; with four, the squad reached it while two
+   * boxes were still unplaced, and the level "cleared" having never offered them.
    */
-  private static readonly BATTLE_TRIGGER_PX = 800 + CONFIG.world.gateGapPx * (GATES_PER_LEVEL - 1);
+  private static readonly BATTLE_TRIGGER_PX =
+    CONFIG.world.gateLeadPx + CONFIG.world.gateGapPx * (GATES_PER_LEVEL - 1) + 160;
 
   constructor(opts: GameOptions) {
     this.defs = opts.levels;
@@ -110,6 +116,7 @@ export class Game {
     s.travelledPx = 0;
     s.gatesDone = 0;
     s.gatesTotal = runtime.gates.length;
+    s.misses = 0;
     s.levelKills = 0;
     s.question = null;
     s.questionGate = -1;
@@ -117,9 +124,9 @@ export class Game {
     s.answered = false;
     s.gates = runtime.gates;
     s.phase = 'marching';
-    this.crateClock = 0;
     this.breakGate = -1;
     this.breakClock = 0;
+    this.armed.clear();
     this.combat.reset(index, runtime.def, s.army);
     this.bus.emit('level', { index, startingArmy: s.army, gates: runtime.gates, def: runtime.def });
     this.bus.emit('army', s.army);
@@ -187,46 +194,23 @@ export class Game {
     s.squadX = clampLaneX(s.squadX);
 
     if (s.phase === 'marching') {
-      const nextGate = s.gatesDone;
-      // `breakGate >= 0` means a crate was just shot and its sheet is still pending: re-arming
-      // here would put a fresh box on the road on the very next frame, and the view — which
-      // hides its shards as soon as a live crate is on screen — would kill the burst before a
-      // single frame of it was drawn.
-      const atGate =
-        this.breakGate < 0 && nextGate < s.gatesTotal && s.walked >= this.gateTriggerDistance(nextGate);
-      if (atGate) {
-        // The squad halts at the crates: the numbers only exist once a crate is shot open, so
-        // standing here firing at the horde is the only way forward.
-        this.combat.armGate(nextGate);
-      } else if (this.combat.crateGate < 0 && this.breakGate < 0) {
-        // The `breakGate` half matters: the sim disarms the crate the instant it breaks, so
-        // without it the squad took a step during the 0.45 s the shards were still flying.
-        s.travelledPx += CONFIG.world.marchSpeedPx * dt;
-      }
+      // The march never stops for a crate. Boxes are placed a little way up the road and the
+      // squad keeps walking, so a crate that is not shot open in time slides past: no question,
+      // no head-count change. That is the whole tension — aim now, or lose the arithmetic.
+      this.placeCrates();
+      s.travelledPx += CONFIG.world.marchSpeedPx * dt;
     }
 
-    // `holdHorde`: the squad is stopped at an unbroken crate. The road freezes with it, but the
-    // volley keeps flying — shooting the crate open is the whole point of stopping.
-    // The road freezes for the whole crate encounter: while it stands, and through the 0.45 s
-    // the shards are still in the air. Without `breakGate` the horde walked — and bit — during
-    // the beat between the box breaking and the sheet opening.
-    const result = this.combat.step(
-      dt,
-      this.combatContext(s.phase === 'battle'),
-      false,
-      this.combat.crateGate >= 0 || this.breakGate >= 0,
-    );
+    const result = this.combat.step(dt, this.combatContext(s.phase === 'battle'));
     this.applyCombat(result);
 
     if (result.crateBreaks.length > 0) {
-      // One crate per gate: the first one shot open decides which operator the player gets.
-      // The sheet waits a beat so the shards are actually seen (see CRATE_BREAK_HOLD).
+      // One crate per gate: the crate that was shot open decides which operator the player
+      // gets. The sheet waits a beat so the shards are actually seen (CRATE_BREAK_HOLD).
       const broke = result.crateBreaks[0]!;
-      this.combat.disarmGate();
-      this.breakGate = Math.max(0, s.gatesDone);
+      this.breakGate = broke.index;
       this.breakSide = broke.side;
       this.breakClock = CRATE_BREAK_HOLD;
-      return;
     }
     if (this.breakGate >= 0) {
       this.breakClock -= dt;
@@ -235,24 +219,6 @@ export class Game {
         this.breakGate = -1;
         this.openGate(gate, this.breakSide);
       }
-      return;
-    }
-    if (this.combat.crateGate >= 0) {
-      // Nothing ever stalls the run: a squad that refuses to shoot still gets the gate, one
-      // crate-width to the side it is standing on, after a short grace.
-      this.crateClock += dt;
-      if (this.crateClock > 9) {
-        this.crateClock = 0;
-        // Nothing was shot, so the crate was never actually opened — draw the operator the
-        // same way a break would, rather than silently granting whichever half the squad
-        // happens to stand under. The crate decides; the squad's position never does.
-        const side: 0 | 1 = Math.random() < 0.5 ? 0 : 1;
-        this.combat.disarmGate();
-        this.openGate(Math.max(0, s.gatesDone), side);
-        return;
-      }
-    } else {
-      this.crateClock = 0;
     }
 
     if (s.army <= 0) {
@@ -260,15 +226,30 @@ export class Game {
       return;
     }
 
+    if (result.crateMisses.length > 0) {
+      // Walked past. No sheet, no arithmetic: the crate was scenery the squad failed to break.
+      // The road cursor still advances — the level has to be able to end — but nothing is
+      // granted, so a missed shot costs exactly the reinforcement it would have carried.
+      for (const gate of result.crateMisses) {
+        s.misses += 1;
+        s.gatesDone = Math.max(s.gatesDone, gate + 1);
+        this.bus.emit('crateMissed', gate);
+        this.bus.emit('gatesPassed', s.gatesDone);
+      }
+    }
+
     if (s.phase === 'marching') {
-      // All gates answered and the last gate has left the arena: the finale begins.
+      // All gates resolved and the squad has walked past the last crate: the finale begins.
       if (s.gatesDone >= s.gatesTotal && s.travelledPx >= Game.BATTLE_TRIGGER_PX) {
         s.phase = 'battle';
         this.combat.startHorde(s.army, this.levelDef(s.levelIndex));
         this.bus.emit('phase', 'battle');
       }
-    } else if (this.combat.hordeDone && this.combat.enemies === 0) {
-      // Quota spent and the road is clear: the level is won.
+    } else if (s.phase === 'battle' && this.combat.hordeDone && this.combat.enemies === 0) {
+      // The `battle` guard is load-bearing. `openGate` runs a few lines above and flips the
+      // phase to `question` without returning, so without this check the very step that opened
+      // a sheet also saw `enemies === 0` (the finale had not started, so the quota was empty)
+      // and declared the level cleared — while two crates were still up the road.
       this.finish('clear');
     }
   }
@@ -282,11 +263,32 @@ export class Game {
     return {
       army: s.army,
       squadPx: lanePx(s.squadX),
+      squadPxY: CONFIG.world.apexPx,
+      squadZ: s.squadZ,
       levelIndex: s.levelIndex,
       level: this.levelDef(s.levelIndex),
       passed: s.gatesDone,
       battle,
     };
+  }
+
+  /**
+   * Put a crate on the road ahead of the squad, once per gate.
+   *
+   * Each gate's crate is anchored to the gate's own world z, which is fixed by the level, so the
+   * box stands still while the squad walks up to it. It is armed one gate early: the squad needs
+   * time to line the shot up, and the box has to be visible before it is in range.
+   */
+  private placeCrates(): void {
+    const s = this.state;
+    const next = s.gatesDone;
+    if (next >= s.gatesTotal || this.armed.has(next)) return;
+    const gate = s.gates[next];
+    if (!gate) return;
+    // Arm when the squad is one gap away, so the box is on screen well before the shot matters.
+    if (s.walked < this.gateTriggerDistance(next) - CONFIG.world.gateGapPx * PX_TO_M) return;
+    this.armed.add(next);
+    this.combat.armGate(next, gate.z);
   }
 
   private applyCombat(result: CombatResult): void {
@@ -312,7 +314,6 @@ export class Game {
     const gate = s.gates[index];
     if (!gate) return;
     if (s.phase !== 'marching') return;
-    this.combat.disarmGate();
     const raw = gate.ops[side];
     // Two flips, both for the same reason — a blank crate cannot let the player price the risk
     // before taking it, so it must never hand out a cliff:
@@ -344,6 +345,8 @@ export class Game {
     s.army = applyOp(op, s.army);
     s.questionHold = QUESTION_HOLD;
     s.answered = true;
+    // `gatesDone` counts crates *resolved* (opened or missed): it is the road cursor. A missed
+    // crate advances it too, in `step`, so the next box can be placed.
     s.gatesDone += 1;
     this.bus.emit('army', s.army);
     this.bus.emit('gatesPassed', s.gatesDone);

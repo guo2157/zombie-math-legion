@@ -18,6 +18,8 @@ export interface Snapshot {
   readonly elapsed: number;
   readonly gatesDone: number;
   readonly gatesTotal: number;
+  /** crates walked past without being opened (no question, no head-count change) */
+  readonly misses: number;
   readonly kills: number;
   readonly levelKills: number;
   readonly score: number;
@@ -39,6 +41,7 @@ export class GameState {
   elapsed = 0;
   gatesDone = 0;
   gatesTotal = 0;
+  misses = 0;
   kills = 0;
   levelKills = 0;
   score = 0;
@@ -75,6 +78,7 @@ export class GameState {
       elapsed: this.elapsed,
       gatesDone: this.gatesDone,
       gatesTotal: this.gatesTotal,
+      misses: this.misses,
       kills: this.kills,
       levelKills: this.levelKills,
       score: this.score,

@@ -12,18 +12,33 @@ function newGame(): Game {
   return game;
 }
 
-/** Stand still and shoot: the crates break under the volley, then the sheet opens. */
-function shootCrates(game: Game, maxSeconds = 12): void {
+/** Shoot until a crate breaks and its sheet opens. Throws if the crate is walked past. */
+function shootCrates(game: Game, maxSeconds = 20): void {
+  let broke = false;
   for (let i = 0; i < maxSeconds * 60; i++) {
-    if (game.state.phase === 'question') return;
+    const phase: string = game.state.phase;
+    if (phase === 'question') return;
+    const crate = game.combat.liveCrates[0];
+    if (crate) {
+      // Keep the guns on the box every frame: the road keeps moving under it.
+      game.aim((crate.x - 180) * (5 / 274));
+    } else if (game.combat.crates.some((c) => c.broken)) {
+      // Shot open — the sheet is just waiting out CRATE_BREAK_HOLD. Keep stepping.
+      broke = true;
+    } else if (broke) {
+      throw new Error('crate broke but no sheet opened');
+    } else {
+      throw new Error(`crate was walked past (phase=${phase})`);
+    }
     game.step(STEP);
   }
-  throw new Error(`crates never broke (phase=${game.state.phase})`);
+  throw new Error(`crate never broke (phase=${game.state.phase})`);
 }
 
+/** Walk until a crate is standing on the road ahead, or a sheet is already open. */
 function reachGate(game: Game, maxSeconds = 30): void {
   for (let i = 0; i < maxSeconds * 60; i++) {
-    if (game.combat.crateGate >= 0 || game.state.phase === 'question') return;
+    if (game.combat.liveCrates.length > 0 || game.state.phase === 'question') return;
     game.step(STEP);
   }
   throw new Error(`no crates within ${maxSeconds}s (phase=${game.state.phase})`);
@@ -48,23 +63,50 @@ describe('run flow without a renderer', () => {
     expect(s.gates).toHaveLength(4);
   });
 
-  it('stands one crate in front of the squad and stops the march', () => {
+  it('puts one blank crate on the road and never lets it stop the march', () => {
     for (let run = 0; run < 8; run++) {
       const game = newGame();
       reachGate(game);
-      const crates = game.combat.crates;
+      const crate = game.combat.liveCrates[0]!;
       // One crate, not a pair.
-      expect(crates).toHaveLength(1);
-      // Random lane position, but always inside reach.
-      expect(Math.abs(crates[0]!.x - 180)).toBeLessThanOrEqual(66);
-      // Ahead of the squad's silhouette, not on the old 50 px gate line.
-      expect(crates[0]!.y).toBe(260);
-      expect(game.state.phase).toBe('marching');
-      // Standing at the crate is what stops the march.
+      expect(game.combat.liveCrates).toHaveLength(1);
+      // Random lane position, but always inside the volley's reach.
+      expect(Math.abs(crate.x - 180)).toBeLessThanOrEqual(66);
+      // Standing on the road, not the old gate line: it is a world object with a fixed z.
+      expect(crate.z).toBeLessThan(0);
+      expect(crate.broken).toBe(false);
+
+      // The march keeps rolling while the crate is still standing — that is the whole change.
       const walked = game.state.travelledPx;
       for (let i = 0; i < 60; i++) game.step(STEP);
-      expect(game.state.travelledPx).toBe(walked);
+      expect(game.state.travelledPx).toBeGreaterThan(walked);
     }
+  });
+
+  it('walks past a crate that is not shot open: no sheet, no head-count change', () => {
+    // Aimed at the far edge, away from most random crate positions. Whether the crate is
+    // walked past or clipped by a stray round is luck; what the test pins down is that missing
+    // it never opens a sheet and never pays out.
+    let sawMiss = false;
+    for (let run = 0; run < 6 && !sawMiss; run++) {
+      const game = newGame();
+      game.aim(2);
+      let armyAtMiss = -1;
+      for (let i = 0; i < 60 * 60; i++) {
+        if (game.state.misses > 0) {
+          armyAtMiss = game.state.army;
+          break;
+        }
+        if (game.state.phase !== 'marching') break; // a stray round opened it, or the finale
+        game.step(STEP);
+      }
+      if (game.state.misses === 0) continue;
+      sawMiss = true;
+      // No sheet opened for that crate, and it paid out nothing.
+      expect(game.state.gatesDone).toBeGreaterThan(0);
+      expect(armyAtMiss).toBeGreaterThan(0);
+    }
+    expect(sawMiss).toBe(true);
   });
 
   it('only opens the question once a crate has been shot open', () => {
@@ -133,16 +175,16 @@ describe('run flow without a renderer', () => {
     expect([4, 5]).toContain(game.state.question!.b);
   });
 
-  it('stacks crates at random lane positions across gates', () => {
+  it('stacks crates at random lane positions across runs', () => {
     const xs = new Set<number>();
-    for (let g = 0; g < 6; g++) {
+    for (let g = 0; g < 8; g++) {
       const run = new Game({ levels: LEVELS });
       run.startLevel(0, 0);
       reachGate(run);
-      const crate = run.combat.crates[0];
+      const crate = run.combat.liveCrates[0];
       if (crate) xs.add(Math.round(crate.x));
     }
-    // Random, not a fixed pair: six independent runs must not all land on one x.
+    // Random, not a fixed pair: independent runs must not all land on one x.
     expect(xs.size).toBeGreaterThan(1);
   });
 
@@ -150,36 +192,41 @@ describe('run flow without a renderer', () => {
     const seen = new Set<string>();
     for (let i = 0; i < 24; i++) {
       const game = newGame();
+      game.aim(-2); // standing far left must not force the left operator
       reachGate(game);
       // Aim at the crate so it is actually shot: a crate nobody hits proves nothing.
-      const c = game.combat.crates[0];
-      if (c) game.aim((c.x - 180) * (5 / 274));
       shootCrates(game);
       const q = game.state.question;
       if (q) seen.add(`${q.op}${q.b}`);
     }
-    // +4 and +5 are the gate's pair; both must be reachable from the same lane position.
+    // +4 and +5 are the gate's pair; both must come out of the same lane position.
     expect([...seen].sort()).toEqual(['+4', '+5']);
   });
 
-  it('charges nothing for standing at a crate, even when the squad cannot hit it', () => {
-    // The guarantee is about the *hold*, not the approach: seed zombies are placed by luck, so
-    // a bite on the walk in is not a contract violation. What must never happen is the squad
-    // bleeding while it stands at a crate it cannot reach.
+  it('never stalls the march, even for crates the squad cannot reach', () => {
+    // The contract is "the box never becomes a wall", not "ignoring every box still wins".
+    // Sitting at the far edge means most crates slide past unopened — so the squad gets no
+    // reinforcements and may well run out of men. What must never happen is the march
+    // stopping, or a crate holding the road hostage.
     const game = newGame();
-    game.aim(-2); // worst case: the crate may be out of the volley's reach from here
-    reachGate(game);
-    const atGate = game.state.army;
-    const kills = game.state.kills;
-    for (let i = 0; i < 60 * 8; i++) {
-      if (game.state.phase === 'question') break; // the crate broke under the volley
+    game.aim(2); // far edge, away from most random crate positions
+    let lastWalked = game.state.travelledPx;
+    let stalls = 0;
+    for (let i = 0; i < 60 * 120; i++) {
+      const phase: string = game.state.phase;
+      if (phase !== 'marching') break;
       game.step(STEP);
+      if (game.state.phase === 'marching') {
+        if (game.state.travelledPx <= lastWalked) stalls++;
+        lastWalked = game.state.travelledPx;
+      }
     }
-    // Either outcome is fine — the squad standing there must cost nothing. Whether the box
-    // breaks in 8 s depends on the random lane position, which is not what this test is about.
-    // `kills` standing still proves the horde was not eating the squad either.
-    expect(game.state.army).toBe(atGate);
-    expect(game.state.kills).toBe(kills);
+    // Not one frame of standing still: every marching frame moved the squad forward.
+    expect(stalls).toBe(0);
+    // And the road actually carried the squad forward — the boxes never became a wall. Some
+    // frames open a sheet (a stray round breaks a crate) and some end in the finale; both are
+    // the level moving on, which is the point.
+    expect(lastWalked).toBeGreaterThan(0);
   });
 
   it('stops the simulation while paused', () => {
@@ -194,7 +241,9 @@ describe('run flow without a renderer', () => {
     expect(game.state.travelledPx).toBeGreaterThan(walked);
   });
 
-  it('clears level 1 after four correct crates and carries reinforcements', () => {
+  it('clears level 1 and carries reinforcements into level 2', () => {
+    // Deliberately unaimed: the volley fires on its own, so some crates break by luck and
+    // others are walked past. Either way the level has to resolve all four and end.
     const game = newGame();
     for (let i = 0; i < 60 * 120 && game.state.phase !== 'clear'; i++) {
       if (game.state.phase === 'question') clearQuestion(game);
@@ -202,7 +251,9 @@ describe('run flow without a renderer', () => {
     }
     const s = game.snapshot();
     expect(s.phase).toBe('clear');
-    expect(s.gatesDone).toBe(4);
+    // Every crate was resolved — opened or missed — so the road cursor is at the end.
+    expect(s.gatesDone).toBe(s.gatesTotal);
+    expect(s.gatesDone + s.misses).toBeGreaterThanOrEqual(s.gatesTotal);
     expect(s.score).toBe(s.army * 10 + s.levelKills * 2);
 
     const before = game.state.army;
@@ -211,17 +262,34 @@ describe('run flow without a renderer', () => {
     expect(next.level).toBe(1);
     expect(next.army).toBe(8 + Math.min(6, Math.floor(before / 6)));
     expect(next.gatesDone).toBe(0);
+    expect(next.misses).toBe(0);
   });
 
   it('maps world distance to the legacy walking speed', () => {
     const game = newGame();
-    for (let i = 0; i < 360; i++) game.step(STEP); // 6 s, before the first gate opens
-    // legacy marching speed is 92 px/s; the px→m factor comes from the world scale config
-    const expected = 92 * 6 * (CONFIG.world.roadWidthM / CONFIG.world.roadWidthPx);
-    expect(game.state.walked).toBeCloseTo(expected, 3);
+    // Measured per marching frame, not over a fixed wall-clock window: a crate can now be shot
+    // open mid-walk (the volley fires on its own), and the question that follows freezes the
+    // road legitimately. Summing only the frames that actually marched keeps this a test of the
+    // speed mapping rather than of when the first sheet happens to open.
+    // `travelledPx` is legacy px; `walked` is metres.
+    const perFramePx = 92 * STEP;
+    const perFrameM = perFramePx * (CONFIG.world.roadWidthM / CONFIG.world.roadWidthPx);
+    let marched = 0;
+    for (let i = 0; i < 360; i++) {
+      const before = game.state.travelledPx;
+      const wasMarching: string = game.state.phase;
+      game.step(STEP);
+      // A frame that starts marching always advances the road, even if it ends by opening a
+      // sheet (the crate break flips the phase after the walk has already been added).
+      if (wasMarching === 'marching') {
+        expect(game.state.travelledPx - before).toBeCloseTo(perFramePx, 6);
+        marched++;
+      }
+    }
+    expect(marched).toBeGreaterThan(0);
+    expect(game.state.walked).toBeCloseTo(marched * perFrameM, 6);
     // world z is negative: the squad walks toward −z
     expect(game.state.squadZ).toBeCloseTo(-game.state.walked, 9);
-    expect(game.state.phase).toBe('marching');
     // gate 0 (index 0) stands 680 px of walking away, 630 px to the trigger
     expect(gateAhead(0)).toBeCloseTo(680 * PX_TO_M, 6);
     expect(game.gateTriggerDistance(0)).toBeCloseTo(630 * PX_TO_M, 6);

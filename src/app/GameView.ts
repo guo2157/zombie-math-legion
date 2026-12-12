@@ -9,7 +9,7 @@ import { SquadView } from '../entities/Squad';
 import { SoldierView, type SoldierState } from '../entities/SoldierView';
 import { Vector3 } from 'three';
 import { CONFIG } from './GameConfig';
-import { laneX, screenYToWorldZ } from '../world/Units';
+import { laneX } from '../world/Units';
 import { GATE_SPEC, sheetPoint } from '../world/gateSpec';
 import type { GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { ZombieView } from '../entities/ZombieView';
@@ -125,13 +125,14 @@ export class GameView {
     });
 
     bus.on('combat', (result) => {
-      // The break is reported on the same step the sim disarms the gate, so the view can never
-      // observe a broken crate. Read the box's position straight out of the sim here (it is
-      // still on the road until `applyCombat` returns) and play the burst from that spot.
+      // The break is reported on the same step the crate is marked broken, so the view can never
+      // observe a live→broken transition by diffing. Read the box's position straight out of the
+      // sim here and play the burst from that spot.
       if (result.crateBreaks.length === 0) return;
-      const crate = this.game.combat.crates[0];
-      if (!crate) return;
-      this.crates.burstAt(laneX(crate.x), screenYToWorldZ(crate.y, this.game.state.squadZ));
+      for (const broke of result.crateBreaks) {
+        const crate = this.game.combat.crates.find((c) => c.gate === broke.index);
+        if (crate) this.crates.burstAt(laneX(crate.x), crate.z);
+      }
     });
 
     bus.on('level', ({ gates, index }) => {
@@ -350,7 +351,7 @@ export class GameView {
     const combatDt = s.phase === 'question' || s.paused ? 0 : dt;
     this.horde.sync(this.game.combat, s.squadZ, combatDt);
     this.fx.sync(this.game.combat, s.squadZ, s.squadX);
-    this.crates.sync(this.game.combat.crates, s.squadZ);
+    this.crates.sync(this.game.combat.crates);
     this.crates.update(dt);
     this.armyFx.update(dt);
 
